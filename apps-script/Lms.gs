@@ -227,7 +227,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-03';
+const LMS_VERSION = '2026-12-04';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -570,6 +570,8 @@ function lmsSave_(s, changes) {
               const me = cur('students')[uid] || {};
               return put('logs', key, Object.assign({}, val, { id: key, studentId: uid, studentCode: me.code || val.studentCode, studentName: me.name || val.studentName,
                 instructorFeedback: old ? (old.instructorFeedback || '') : '',
+                teacherEmoji: old ? old.teacherEmoji : undefined, teacherEmojiBy: old ? old.teacherEmojiBy : undefined,
+                studentEmoji: lmsEmoji_(val.studentEmoji),
                 subject: old ? old.subject : undefined, score: old ? old.score : undefined, maxScore: old ? old.maxScore : undefined,
                 reviewedBy: old ? old.reviewedBy : undefined, reviewedAt: old ? old.reviewedAt : undefined }));
             }
@@ -581,7 +583,8 @@ function lmsSave_(s, changes) {
               score: val.score === undefined ? (old.score === undefined ? '' : old.score)
                 : (val.score === '' || val.score === null ? '' : String(Number(val.score) || 0)),
               maxScore: String(Number(val.maxScore) || Number(old.maxScore) || 10),
-              reviewedBy: s.displayName, reviewedAt: new Date().toISOString() }));
+              reviewedBy: s.displayName, reviewedAt: new Date().toISOString() },
+              String(val.teacherEmoji || '') !== String(old.teacherEmoji || '') ? { teacherEmoji: lmsEmoji_(val.teacherEmoji), teacherEmojiBy: s.displayName } : {}));
             return skip(clientColl, key);
           }
 
