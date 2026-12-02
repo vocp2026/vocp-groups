@@ -400,7 +400,7 @@
         let lastServerJson = '';
 
         // เวอร์ชัน Lms.gs ขั้นต่ำที่หน้าเว็บนี้ต้องการ (ตรงกับ LMS_VERSION ใน Apps Script)
-        const REQUIRED_SERVER_VERSION = '2026-12-03';
+        const REQUIRED_SERVER_VERSION = '2026-12-04';
         let serverVersion = null; // null = ยังไม่รู้, '' = เวอร์ชันเก่าที่ไม่ส่งเลขเวอร์ชัน
         function serverOutdated() { return serverVersion !== null && serverVersion < REQUIRED_SERVER_VERSION; }
         const OUTDATED_MSG = 'Apps Script ยังเป็นเวอร์ชันเก่า — การบ้าน คะแนน และสถานะตรวจแล้วจะไม่ถูกบันทึกลง Google Sheet ผู้ดูแลระบบต้องวางไฟล์ Lms.gs ใหม่ แล้วกด จัดการการทำให้ใช้งานได้ → ✏️ → เวอร์ชันใหม่';
@@ -1176,6 +1176,105 @@
             const v = String(l.counselingMode || '');
             return /Structured|มีรูปแบบ/.test(v) ? 'structured' : /Everyday|ชีวิตประจำวัน/.test(v) ? 'everyday' : 'observe';
         }
+        // ปฏิทินบันทึกการปรึกษา (คล้ายปฏิทินวิปัสสนาในชีวิตประจำวัน)
+        let counselCalMonthKey = '';
+        let counselSelectedDate = '';
+        const THAI_MONTH_FULL = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+        function counselCalMonths(logs) {
+            const set = new Map();
+            TERM_CALENDAR_MONTHS.forEach(m => set.set(`${m.yearCE}-${String(m.month).padStart(2, '0')}`, m));
+            logs.forEach(l => {
+                const m = String(l.date || '').match(/^(\d{4})-(\d{2})/);
+                if (m && !set.has(`${m[1]}-${m[2]}`)) set.set(`${m[1]}-${m[2]}`, { yearCE: Number(m[1]), month: Number(m[2]), label: `${THAI_MONTH_FULL[Number(m[2]) - 1]} ${Number(m[1]) + 543}` });
+            });
+            return [...set.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([key, m]) => Object.assign({ key }, m));
+        }
+        window.counselCalShift = function(delta) {
+            const months = counselCalMonths(currentLogsForCalendar());
+            let i = months.findIndex(m => m.key === counselCalMonthKey);
+            if (i < 0) i = 0;
+            i = Math.max(0, Math.min(months.length - 1, i + delta));
+            counselCalMonthKey = months[i].key;
+            renderApp();
+        };
+        window.selectCounselDate = function(iso) {
+            counselSelectedDate = counselSelectedDate === iso ? '' : iso;
+            renderApp();
+            const el = document.getElementById('log-date');
+            if (el && counselSelectedDate) el.value = counselSelectedDate;
+        };
+        function currentLogsForCalendar() {
+            return currentSession?.role === 'student'
+                ? (appData.logs || []).filter(l => l.studentId === currentSession.userId)
+                : (appData.logs || []).filter(l => counselingFilterStudent === 'all' || l.studentId === counselingFilterStudent);
+        }
+        function renderCounselingCalendar(logs) {
+            const months = counselCalMonths(logs);
+            const todayKey = getTodayISO().slice(0, 7);
+            if (!months.some(m => m.key === counselCalMonthKey)) counselCalMonthKey = (months.find(m => m.key === todayKey) || months[0]).key;
+            const mObj = months.find(m => m.key === counselCalMonthKey);
+            const first = new Date(mObj.yearCE, mObj.month - 1, 1).getDay();
+            const nDays = new Date(mObj.yearCE, mObj.month, 0).getDate();
+            const byDate = {};
+            logs.forEach(l => { if (l.date) (byDate[l.date] = byDate[l.date] || []).push(l); });
+            const cells = [];
+            for (let i = 0; i < first; i++) cells.push('<div class="h-14 sm:h-16 rounded-xl bg-cream-50/50 border border-cream-200/60"></div>');
+            for (let d = 1; d <= nDays; d++) {
+                const iso = toDateISO(mObj.yearCE, mObj.month, d);
+                const list = byDate[iso] || [];
+                const mins = list.reduce((a, l) => a + logMinutes(l), 0);
+                const sel = counselSelectedDate === iso;
+                const fb = list.some(l => l.instructorFeedback || l.teacherEmoji);
+                cells.push(`<button type="button" onclick="selectCounselDate('${iso}')" class="h-14 sm:h-16 p-1.5 rounded-xl border text-left flex flex-col justify-between transition ${sel ? 'bg-teal-700 text-white border-teal-800' : list.length ? 'bg-teal-50 border-teal-300 text-teal-950 hover:bg-teal-100' : 'bg-white border-cream-200 text-gray-700 hover:bg-cream-50'}">
+                    <div class="flex items-center justify-between"><span class="font-bold text-xs">${d}</span>${list.length ? `<span class="text-[10px]">${fb ? '💬' : '●'}</span>` : ''}</div>
+                    <div class="text-[10px] leading-tight font-semibold truncate">${list.length ? `${list.length} บันทึก${mins ? ` • ${mins >= 60 ? (Math.round(mins / 6) / 10) + ' ชม.' : mins + ' น.'}` : ''}` : '<span class="text-gray-400 font-normal">ว่าง</span>'}</div>
+                </button>`);
+            }
+            const noDate = logs.filter(l => !l.date).length;
+            return `<div class="bg-white p-5 rounded-2xl border border-teal-200 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <div class="font-bold text-base text-earth-800">ปฏิทินบันทึกการปรึกษา</div>
+                        <div class="text-gray-500">กดวันที่เพื่อดูบันทึกของวันนั้น (และใช้เป็นวันที่ในแบบบันทึก) · กดซ้ำเพื่อดูทั้งหมด${noDate ? ` · ไม่ระบุวันที่ ${noDate} บันทึก` : ''}</div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="counselCalShift(-1)" class="px-3 py-1.5 rounded-lg bg-cream-100 hover:bg-cream-200 font-bold">◀</button>
+                        <span class="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-bold">${escapeHTML(mObj.label)}</span>
+                        <button type="button" onclick="counselCalShift(1)" class="px-3 py-1.5 rounded-lg bg-cream-100 hover:bg-cream-200 font-bold">▶</button>
+                    </div>
+                </div>
+                <div class="grid grid-cols-7 gap-1.5 text-center font-bold text-gray-600">${['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'].map(x => `<div>${x}</div>`).join('')}</div>
+                <div class="grid grid-cols-7 gap-1.5">${cells.join('')}</div>
+                ${counselSelectedDate ? `<div class="flex flex-wrap items-center gap-2"><span class="px-3 py-1 rounded-full bg-teal-100 text-teal-900 font-bold">แสดงเฉพาะวันที่ ${formatThaiDate(counselSelectedDate)}</span><button type="button" onclick="counselSelectedDate = ''; renderApp();" class="text-teal-800 underline font-semibold">แสดงทั้งหมด</button></div>` : ''}
+            </div>`;
+        }
+        // บันทึกการปรึกษา: อาจารย์ส่ง Emoji ให้กำลังใจ · นักศึกษาส่ง Emoji กลับ
+        window.reactLog = function(logId, e) {
+            const entry = (appData.logs || []).find(l => l.id === logId);
+            if (!entry) return;
+            if (currentSession?.role === 'student') {
+                if (entry.studentId !== currentSession.userId) return;
+                entry.studentEmoji = toggleEmoji(entry.studentEmoji, e);
+            } else {
+                if (!canGrade()) return;
+                if (entry.subject && !canManageSubject(entry.subject)) return showToast('ไม่ใช่รายวิชาที่ท่านรับผิดชอบ', 'error');
+                entry.teacherEmoji = toggleEmoji(entry.teacherEmoji, e);
+                entry.teacherEmojiBy = currentSession.displayName;
+            }
+            saveAppData(appData);
+            renderApp();
+        };
+        function logEmojiBlock(item) {
+            const isStu = currentSession?.role === 'student';
+            const idJs = escapeHTML(String(item.id).replace(/'/g, ''));
+            return `<div class="p-3 rounded-lg bg-cream-50 border border-cream-200 space-y-2">
+                ${item.teacherEmoji ? `<div class="flex flex-wrap items-center gap-2"><b class="text-earth-800">กำลังใจจากอาจารย์:</b> ${emojiShow(item.teacherEmoji, item.teacherEmojiBy)}</div>` : ''}
+                ${!isStu && item.studentEmoji ? `<div class="flex flex-wrap items-center gap-2"><span class="text-gray-600">นักศึกษาตอบกลับ:</span> ${emojiShow(item.studentEmoji)}</div>` : ''}
+                ${isStu ? emojiBar(EMOJI_THANKS, item.studentEmoji, `reactLog('${idJs}', '{E}')`, item.teacherEmoji || item.instructorFeedback ? 'ส่ง Emoji ขอบคุณ / ให้กำลังใจกลับ:' : 'ส่ง Emoji ถึงอาจารย์:')
+                    : canGrade() ? emojiBar(EMOJI_CHEER, item.teacherEmoji, `reactLog('${idJs}', '{E}')`, 'ให้กำลังใจ:') : ''}
+            </div>`;
+        }
+
         function renderCounselingHours(logs) {
             const sum = { observe: 0, everyday: 0, structured: 0 };
             logs.forEach(l => { sum[logModeKey(l)] += logMinutes(l); });
@@ -3487,6 +3586,7 @@
                             <textarea id="log-fb-${escapeHTML(item.id)}" rows="3" placeholder="ข้อคิดเห็น / คำแนะนำสำหรับนักศึกษา..." class="w-full px-3 py-2 rounded-xl border border-cream-200">${escapeHTML(item.instructorFeedback || '')}</textarea>
                             <button type="button" onclick="gradeCounselingLog('${escapeHTML(item.id)}')" class="w-full py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">${hasScore(item.score) ? 'แก้ไขคะแนน / ข้อคิดเห็น' : 'บันทึกคะแนนและข้อคิดเห็น'}</button>
                             ${item.reviewedBy ? `<div class="text-[11px] text-gray-500">ตรวจโดย ${escapeHTML(item.reviewedBy)}</div>` : ''}
+                            ${logEmojiBlock(item)}
                         </div>
                     </div>`).join('')}
             </div>`;
@@ -4020,6 +4120,8 @@
                 const visibleLogs = role === 'student'
                     ? (appData.logs || []).filter(l => l.studentId === currentSession.userId)
                     : (appData.logs || []).filter(l => counselingFilterStudent === 'all' || l.studentId === counselingFilterStudent);
+                const calLogs = visibleLogs;
+                const listLogs = counselSelectedDate ? visibleLogs.filter(l => l.date === counselSelectedDate) : visibleLogs;
 
                 tabContent = `
                 <div class="space-y-6 text-xs">
@@ -4031,6 +4133,7 @@
                     </select>
                 </div>` : ''}
                 ${renderCounselingHours(visibleLogs)}
+                ${renderCounselingCalendar(calLogs)}
                 <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
                     <form onsubmit="submitStudentLogEntry(event)" class="lg:col-span-6 bg-white p-6 rounded-2xl border-2 border-teal-200 space-y-4">
                         <div class="p-4 rounded-xl bg-gradient-to-r from-teal-700 to-sage-700 text-white">
@@ -4050,7 +4153,7 @@
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
                                 <label class="block font-bold text-gray-800 mb-1">วันที่บันทึก <span class="text-gray-500 font-normal">(เว้นว่างได้)</span></label>
-                                <input id="log-date" type="date" value="" class="w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
+                                <input id="log-date" type="date" value="${escapeHTML(counselSelectedDate)}" class="w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
                             </div>
                             <div>
                                 <label class="block font-bold text-gray-800 mb-1">เวลาที่สนทนา</label>
@@ -4116,9 +4219,9 @@
                     </form>
 
                     <div class="lg:col-span-6 bg-white p-6 rounded-2xl border border-cream-200 space-y-3">
-                        <h2 class="text-base font-bold text-earth-800 border-b border-cream-200 pb-3">รายการแบบบันทึกการให้การปรึกษาที่ส่งแล้ว (${visibleLogs.length})</h2>
+                        <h2 class="text-base font-bold text-earth-800 border-b border-cream-200 pb-3">รายการแบบบันทึกการให้การปรึกษาที่ส่งแล้ว (${listLogs.length}${counselSelectedDate ? ` • ${formatThaiDate(counselSelectedDate)}` : ''})</h2>
                         <div class="space-y-3 max-h-[80vh] overflow-y-auto pr-1">
-                            ${visibleLogs.length === 0 ? `<div class="text-gray-500 py-8 text-center">ยังไม่มีรายการแบบบันทึกการให้การปรึกษา</div>` : visibleLogs.map(item => `
+                            ${listLogs.length === 0 ? `<div class="text-gray-500 py-8 text-center">${counselSelectedDate ? 'ไม่มีบันทึกในวันที่เลือก' : 'ยังไม่มีรายการแบบบันทึกการให้การปรึกษา'}</div>` : listLogs.map(item => `
                                 <div class="p-4 rounded-xl border border-cream-200 bg-cream-50/40 space-y-2">
                                     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-2">
                                         <span class="font-bold text-earth-800">${escapeHTML(item.studentCode)} • ${escapeHTML(item.studentName)}</span>
@@ -4137,6 +4240,7 @@
                                     ` : ''}
                                     ${item.counselingNote ? `<div class="text-gray-700"><b class="text-sage-700">บันทึกกระบวนการปรึกษาเพิ่มเติม:</b> ${escapeHTML(item.counselingNote)}</div>` : ''}
                                     ${item.instructorFeedback ? `<div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-950"><b>Comment จากอาจารย์${item.reviewedBy ? ` (${escapeHTML(item.reviewedBy)})` : ''}:</b> ${escapeHTML(item.instructorFeedback)}</div>` : ''}
+                                    ${logEmojiBlock(item)}
                                     ${(role === 'teacher' || role === 'admin') ? `
                                         <div class="flex items-center gap-2 pt-1">
                                             <input id="feedback-input-${escapeHTML(item.id)}" type="text" value="${escapeHTML(item.instructorFeedback || '')}" placeholder="เขียนคำแนะนำสำหรับนักศึกษา..." class="flex-1 px-3 py-2 rounded-lg border border-cream-200 bg-white">
