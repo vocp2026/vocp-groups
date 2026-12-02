@@ -41,6 +41,100 @@ const LMS_COLL = {
 const LMS_GRADER_ROLES = ['teacher', 'admin'];
 const LMS_ATTENDANCE_ROLES = ['teacher', 'admin'];
 
+/**
+ * อาจารย์ผู้สอนตามรายวิชาและตอน (เอกสารแก้ไข 30/11/2569-01)
+ * รหัสตอนใช้เป็นรหัส Login · อาจารย์ที่สอนหลายตอนใช้บัญชีเดียว (ใส่รหัสตอนใดก็ได้) · สิทธิ์ผูกกับรายวิชาของรหัสตอน
+ * ในแท็บ "LMS บุคลากร" คอลัมน์ username เก็บรหัสตอนคั่นด้วย , (เช่น 001-01, 004-02) — แก้ในชีตได้
+ */
+const LMS_TEACHER_DEFAULT_PASSWORD = 'P123';
+const LMS_INSTRUCTOR_JW003 = 'รศ.ดร.ประยูร สุยะใจ / ดร.วริทธิ์ตา จารุจินดา / ดร.แม่ชีโมลี สุทฺธิโมลิโพธิ / อาจารย์พนิดา มาสกุล';
+const LMS_TEACHERS = [
+  { id: 'T-THAWORN', displayName: 'พระมหาถาวร ถาวโร, ดร.', codes: ['001-01', '004-02'] },
+  { id: 'T-SOMPOCH', displayName: 'ผศ.ดร.สมโภช ศรีวิจิตรวรกุล', codes: ['001-02'] },
+  { id: 'T-KITTIPONG', displayName: 'ผศ.ดร.กิตติพงษ์ เนียมรอด', codes: ['001-03'] },
+  { id: 'T-PHUTTHABUT', displayName: 'พระพุทธบุตร ชวโน, ดร.', codes: ['002-01'] },
+  { id: 'T-SUCHON', displayName: 'พระสุชน สุชโน, ดร.', codes: ['002-02'] },
+  { id: 'T-MANASANAN', displayName: 'ดร.มนัสนันท์ ประภัสสรพิทยา', codes: ['002-03', '004-03'] },
+  { id: 'T-PRAYOON', displayName: 'รศ.ดร.ประยูร สุยะใจ', codes: ['003-01'] },
+  { id: 'T-WARITTA', displayName: 'ดร.วริทธิ์ตา จารุจินดา', codes: ['003-02'] },
+  { id: 'T-MOLEE', displayName: 'ดร.แม่ชีโมลี สุทฺธิโมลิโพธิ', codes: ['003-03'] },
+  { id: 'T-PANIDA', displayName: 'อาจารย์พนิดา มาสกุล', codes: ['003-04'] },
+  { id: 'T-SUTHEP', displayName: 'พระมหาสุเทพ สุทธิญาโณ, ผศ.ดร.', codes: ['004-01'] },
+  { id: 'T-BENJAPORN', displayName: 'ดร.เบญจพร เตชะปรีชาวงศ์', codes: ['004-04'] },
+];
+
+/** รหัสตอนของบัญชีอาจารย์ (จากคอลัมน์ username) เช่น ['001-01', '004-02'] */
+function lmsTeacherCodes_(acc) {
+  return String((acc && acc.username) || '').split(/[,\s]+/).map(c => lmsArabic_(c).trim()).filter(c => /^\d{3}-\d{2}$/.test(c));
+}
+/** รายวิชาที่อาจารย์รับผิดชอบ เช่น ['จว 001', 'จว 004'] */
+function lmsTeacherSubjects_(acc) {
+  const out = [];
+  lmsTeacherCodes_(acc).forEach(c => { const s = 'จว ' + c.slice(0, 3); if (out.indexOf(s) < 0) out.push(s); });
+  return out;
+}
+function lmsArabic_(t) { return String(t || '').replace(/[๐-๙]/g, d => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d))); }
+/** รายวิชาของคาบเรียน (อ่านจากชื่อคาบ เช่น "จว 003 ...") — '' = ไม่ใช่คาบรายวิชา (ปฐมนิเทศ/ปฏิบัติธรรม) */
+function lmsSessionSubject_(ses) {
+  const m = lmsArabic_((ses && ses.title) || '').match(/จว\s*(\d{3})/);
+  return m ? 'จว ' + m[1] : '';
+}
+/** ผู้ใช้นี้จัดการรายวิชานี้ได้หรือไม่ (admin ได้ทุกวิชา · อาจารย์เฉพาะวิชาของตน) */
+function lmsCanSubject_(s, subj) {
+  if (s.role === 'admin') return true;
+  if (s.role !== 'teacher') return false;
+  return (s.subjects || []).indexOf(subj) >= 0;
+}
+
+/**
+ * ★ รันครั้งเดียวหลังอัปเดตโค้ด: ตั้งบัญชีอาจารย์ใหม่ตามตารางรายวิชา/ตอน (รหัสผ่าน P123)
+ * - สำรองแท็บ "LMS บุคลากร" เดิมเป็นแท็บซ่อนก่อน
+ * - ปิดบัญชีอาจารย์เดิมที่ไม่อยู่ในตาราง (คะแนน/คำแนะนำที่บันทึกไว้แล้วยังอยู่ครบ)
+ * - ไม่แตะบัญชี Admin / TA และข้อมูลนักศึกษา
+ * - แก้การสะกด "ถารวโร" → "ถาวโร" ในตารางเรียน
+ * - ตั้งรายชื่ออาจารย์ผู้สอน จว 003 ในตารางเรียนตามตารางรายวิชา/ตอน
+ * (รันซ้ำได้ — บัญชีที่เปลี่ยนรหัสผ่านแล้วจะคงรหัสผ่านเดิม)
+ */
+function lmsMigrateTeachers() {
+  return withLock_(() => {
+    const ss = ss_();
+    const stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HHmm');
+    const sh = ss.getSheetByName(LMS_COLL.staff.sheet);
+    if (sh && sh.getLastRow() > 1) sh.copyTo(ss).setName(('สำรอง LMS ' + stamp + ' staff').slice(0, 99)).hideSheet();
+
+    const cur = lmsRead_('staff').map;
+    const writes = {};
+    Object.keys(cur).forEach(k => {
+      if (cur[k].role === 'teacher' && !LMS_TEACHERS.some(t => t.id === k)) writes[k] = null;
+    });
+    LMS_TEACHERS.forEach(t => {
+      const old = cur[t.id];
+      writes[t.id] = { id: t.id, role: 'teacher', username: t.codes.join(', '), displayName: t.displayName,
+        password: old && old.role === 'teacher' ? String(old.password) : LMS_TEACHER_DEFAULT_PASSWORD };
+    });
+    lmsWriteMany_('staff', writes, 'migrate-teachers');
+
+    const ses = lmsRead_('sessions').map, fix = {};
+    Object.keys(ses).forEach(k => {
+      const v = ses[k];
+      let ins = String(v.instructor || '').replace(/ถารวโร/g, 'ถาวโร');
+      if (lmsSessionSubject_(v) === 'จว 003') ins = LMS_INSTRUCTOR_JW003;
+      if (ins !== String(v.instructor || '')) fix[k] = Object.assign({}, v, { instructor: ins });
+    });
+    if (Object.keys(fix).length) lmsWriteMany_('sessions', fix, 'migrate-teachers');
+    // คลิปย้อนหลังเก็บชื่อผู้สอนไว้ด้วย — แก้ให้ตรงกับตารางเรียน
+    const sesNow = lmsRead_('sessions').map, rep = lmsRead_('replays').map, fixRep = {};
+    Object.keys(rep).forEach(k => {
+      const r = rep[k], ses = sesNow[r.sessionId];
+      if (ses && r.instructor !== undefined && r.instructor !== ses.instructor) fixRep[k] = Object.assign({}, r, { instructor: ses.instructor });
+    });
+    if (Object.keys(fixRep).length) lmsWriteMany_('replays', fixRep, 'migrate-teachers');
+
+    Logger.log('ตั้งบัญชีอาจารย์ ' + LMS_TEACHERS.length + ' ท่าน (รหัสผ่านเริ่มต้น ' + LMS_TEACHER_DEFAULT_PASSWORD + ') · แก้ชื่อผู้สอนในตารางเรียน ' + Object.keys(fix).length + ' คาบ · คลิปย้อนหลัง ' + Object.keys(fixRep).length + ' รายการ');
+    LMS_TEACHERS.forEach(t => Logger.log(t.codes.join(', ') + '  ' + t.displayName));
+  });
+}
+
 const LMS_DEFAULT_COURSE_INFO = {
   name: 'ประกาศนียบัตรการปรึกษาเชิงจิตวิทยาแนววิปัสสนาภาวนา (ป.จว. รุ่น 1)',
   batch: 'รุ่นที่ 1 • ภาคเรียนที่ 1/2569',
@@ -66,9 +160,9 @@ function lmsSetup_() {
     const staff = {};
     if (typeof INITIAL_ADMIN_PASSWORD === 'undefined' || !INITIAL_ADMIN_PASSWORD) throw new Error('ยังไม่ได้กำหนด INITIAL_ADMIN_PASSWORD ใน Seed.gs');
     staff.admin = { id: 'admin', role: 'admin', username: 'admin', password: INITIAL_ADMIN_PASSWORD, displayName: 'ผู้ดูแลระบบหลักสูตร ป.จว.' };
-    (typeof LMS_SEED_TEACHERS !== 'undefined' ? LMS_SEED_TEACHERS : []).forEach(t => {
-      staff[t.id] = { id: t.id, role: 'teacher', username: t.username, password: lmsRandomPass_(), displayName: t.displayName };
-      created.push('อาจารย์ ' + t.username + ' / ' + staff[t.id].password);
+    LMS_TEACHERS.forEach(t => {
+      staff[t.id] = { id: t.id, role: 'teacher', username: t.codes.join(', '), password: LMS_TEACHER_DEFAULT_PASSWORD, displayName: t.displayName };
+      created.push('อาจารย์ ' + t.codes.join(', ') + ' / ' + LMS_TEACHER_DEFAULT_PASSWORD);
     });
     (typeof LMS_SEED_TAS !== 'undefined' ? LMS_SEED_TAS : []).forEach(t => {
       staff[t.id] = { id: t.id, role: 'ta', username: t.username, password: lmsRandomPass_(), displayName: t.displayName };
@@ -131,12 +225,13 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-11-27';
+const LMS_VERSION = '2026-11-30';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
   const pick = r => staff.filter(s => s.role === r).map(s => ({ id: s.id, username: s.username, displayName: s.displayName }));
-  return { ok: true, version: LMS_VERSION, courseInfo: lmsSettings_().courseInfo, teacherAccounts: pick('teacher'), taAccounts: pick('ta') };
+  // อาจารย์ Login ด้วยรหัสตอน จึงไม่ต้องส่งรายชื่ออาจารย์ออกไปก่อนเข้าสู่ระบบ
+  return { ok: true, version: LMS_VERSION, courseInfo: lmsSettings_().courseInfo, teacherAccounts: [], taAccounts: pick('ta') };
 }
 
 function lmsLogin_(body) {
@@ -164,13 +259,18 @@ function lmsLogin_(body) {
     session = { role: 'student', userId: st.id, username: st.code, displayName: st.name, subtitle: 'รหัส ' + st.code + ' • ' + st.type };
     mustChangePin = String(st.pin || '1234') === '1234';
   } else if (role === 'teacher' || role === 'ta' || role === 'admin') {
-    const lc = code.toLowerCase();
-    const acc = lmsValues_(lmsRead_('staff').map).find(s => s.role === role && String(s.username).toLowerCase() === lc);
+    const lc = lmsArabic_(code).toLowerCase();
+    const acc = lmsValues_(lmsRead_('staff').map).find(s => s.role === role &&
+      (role === 'teacher' ? lmsTeacherCodes_(s).indexOf(lc) >= 0 : String(s.username).toLowerCase() === lc));
     const label = { teacher: 'อาจารย์ผู้สอน', ta: 'ผู้ช่วยสอน (TA)', admin: 'ผู้ดูแลระบบ' }[role];
-    if (!acc) throw fail('ไม่พบบัญชี' + label + 'ในระบบ');
+    if (!acc) throw fail(role === 'teacher' ? 'ไม่พบรหัสอาจารย์ (รหัสตอน) นี้ในระบบ เช่น 003-01' : 'ไม่พบบัญชี' + label + 'ในระบบ');
     if (String(acc.password) !== pin) throw fail('รหัสผ่าน' + label + 'ไม่ถูกต้อง');
-    const sub = { teacher: 'คณาจารย์ผู้สอน (' + acc.username + ')', ta: 'ผู้ช่วยสอน TA (' + acc.username + ')', admin: 'ผู้ดูแลระบบหลักสูตร ป.จว.' }[role];
+    const sub = { teacher: 'คณาจารย์ผู้สอน • รหัส ' + lmsTeacherCodes_(acc).join(', '), ta: 'ผู้ช่วยสอน TA (' + acc.username + ')', admin: 'ผู้ดูแลระบบหลักสูตร ป.จว.' }[role];
     session = { role: role, userId: acc.id, username: acc.username, displayName: acc.displayName, subtitle: sub };
+    if (role === 'teacher') {
+      session.subjects = lmsTeacherSubjects_(acc);
+      mustChangePin = String(acc.password) === LMS_TEACHER_DEFAULT_PASSWORD;
+    }
   } else {
     throw new Error('บทบาทไม่ถูกต้อง');
   }
@@ -188,12 +288,16 @@ function lmsAuth_(token) {
   if (!raw) throw fail('หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบใหม่');
   const s = JSON.parse(raw);
   const coll = s.role === 'student' ? 'students' : 'staff';
-  if (!lmsRead_(coll).map[s.userId]) throw fail('บัญชีของคุณถูกยกเลิกแล้ว');
+  const acc = lmsRead_(coll).map[s.userId];
+  if (!acc) throw fail('บัญชีของคุณถูกยกเลิกแล้ว');
+  if (s.role === 'teacher') s.subjects = lmsTeacherSubjects_(acc); // อ่านใหม่ทุกครั้ง เผื่อแก้รหัสตอนในชีต
   return s;
 }
 
 function lmsPublicSession_(s) {
-  return { role: s.role, userId: s.userId, username: s.username, displayName: s.displayName, subtitle: s.subtitle };
+  const o = { role: s.role, userId: s.userId, username: s.username, displayName: s.displayName, subtitle: s.subtitle };
+  if (s.role === 'teacher') o.subjects = s.subjects || [];
+  return o;
 }
 
 /* ═════════════════════════ ข้อมูลตามสิทธิ์ ═════════════════════════ */
@@ -316,26 +420,48 @@ function lmsSave_(s, changes) {
             if (isAdmin) return put('attendance', key, val);
             if (isDel) return skip(clientColl, key);
             if (key.indexOf(uid + '_') === 0) {
-              // บันทึกของตนเอง — คงผลที่อาจารย์บันทึกไว้
+              // บันทึกของตนเอง — คงผลที่อาจารย์บันทึกไว้ (สถานะ เวลาที่อาจารย์เช็กแทน และ comment)
               const old = cur('attendance')[key] || {};
               const mine = Object.assign({}, val);
-              ['teacherStatus', 'teacherNote', 'markedBy', 'markedAt'].forEach(f => { if (old[f] !== undefined) mine[f] = old[f]; else delete mine[f]; });
+              ['teacherStatus', 'teacherNote', 'markedBy', 'markedAt', 'proxyCheckInBy', 'proxyCheckOutBy',
+                'reflectionComment', 'reflectionCommentBy', 'reflectionCommentAt'].forEach(f => { if (old[f] !== undefined) mine[f] = old[f]; else delete mine[f]; });
+              ['checkInTime', 'checkOutTime'].forEach(f => { if (old[f] && !mine[f]) mine[f] = old[f]; });
               return put('attendance', key, mine);
             }
             if (LMS_ATTENDANCE_ROLES.indexOf(s.role) >= 0) {
-              // อาจารย์เช็กชื่อนักศึกษา: แก้ได้เฉพาะสถานะที่อาจารย์บันทึก
+              // อาจารย์: เฉพาะคาบของรายวิชาที่ตนรับผิดชอบ
+              const sesId = key.slice(key.indexOf('_') + 1);
+              if (!lmsCanSubject_(s, lmsSessionSubject_(cur('sessions')[sesId]))) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
               const old = cur('attendance')[key] || {};
-              return put('attendance', key, Object.assign({}, old, {
-                teacherStatus: String(val.teacherStatus || ''), teacherNote: String(val.teacherNote || ''),
-                markedBy: s.displayName, markedAt: new Date().toISOString() }));
+              const now = new Date().toISOString();
+              const next = Object.assign({}, old);
+              const str = v => String(v == null ? '' : v);
+              // สถานะ มา/สาย/ลา/ขาด และหมายเหตุ
+              if (str(val.teacherStatus) !== str(old.teacherStatus) || str(val.teacherNote) !== str(old.teacherNote)) {
+                Object.assign(next, { teacherStatus: str(val.teacherStatus), teacherNote: str(val.teacherNote), markedBy: s.displayName, markedAt: now });
+              }
+              // เช็กชื่อเข้า/ออกแทนนักศึกษา (ลบได้เฉพาะเวลาที่อาจารย์เช็กแทนไว้)
+              [['checkInTime', 'proxyCheckInBy'], ['checkOutTime', 'proxyCheckOutBy']].forEach(([f, by]) => {
+                const v = str(val[f]);
+                if (v === str(old[f])) return;
+                if (v) { next[f] = v; next[by] = s.displayName; }
+                else if (old[by]) { delete next[f]; delete next[by]; }
+              });
+              // comment ต่อการสะท้อนการเรียนรู้ประจำคาบ
+              if (str(val.reflectionComment) !== str(old.reflectionComment)) {
+                Object.assign(next, { reflectionComment: str(val.reflectionComment), reflectionCommentBy: s.displayName, reflectionCommentAt: now });
+              }
+              return put('attendance', key, next);
             }
             return skip(clientColl, key);
           }
 
           case 'assignments': {
             if (LMS_GRADER_ROLES.indexOf(s.role) < 0) return skip(clientColl, key);
-            if (isDel) return put('assignments', key, null);
             const old = cur('assignments')[key] || {};
+            if (cur('assignments')[key] && !lmsCanSubject_(s, old.subject)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
+            if (isDel) return put('assignments', key, null);
+            if (!lmsCanSubject_(s, val.subject)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
             return put('assignments', key, Object.assign({}, val, { id: key, createdBy: old.createdBy || s.displayName,
               maxScore: String(Number(val.maxScore) || 0) }));
           }
@@ -351,6 +477,7 @@ function lmsSave_(s, changes) {
                 text: String(val.text || ''), link: String(val.link || ''), submittedAt: new Date().toISOString() }, keep));
             }
             if (LMS_GRADER_ROLES.indexOf(s.role) < 0) return skip(clientColl, key);
+            if (!lmsCanSubject_(s, (cur('assignments')[aid] || {}).subject)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
             if (isDel) return isAdmin ? put('submissions', key, null) : skip(clientColl, key);
             return put('submissions', key, Object.assign({ assignmentId: aid, studentId: sid }, old || {}, {
               score: val.score === '' || val.score == null ? '' : String(Number(val.score) || 0),
@@ -359,6 +486,9 @@ function lmsSave_(s, changes) {
 
           case 'reviews': {
             if (LMS_GRADER_ROLES.indexOf(s.role) < 0) return skip(clientColl, key);
+            // คะแนนรายวิชา (key = <studentId>_จว 00x_<kind>) ผูกกับวิชาของอาจารย์
+            const subjInKey = (lmsArabic_(key).match(/_(จว \d{3})_/) || [])[1];
+            if (subjInKey && !lmsCanSubject_(s, subjInKey)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
             if (isDel) return put('reviews', key, null);
             return put('reviews', key, Object.assign({}, val, { by: s.displayName, at: new Date().toISOString() }));
           }
@@ -389,6 +519,8 @@ function lmsSave_(s, changes) {
                 reviewedBy: old ? old.reviewedBy : undefined, reviewedAt: old ? old.reviewedAt : undefined }));
             }
             if (!old) return put('logs', key, Object.assign({}, val, { id: key, instructorFeedback: s.role === 'teacher' ? (val.instructorFeedback || '') : '' }));
+            if (LMS_GRADER_ROLES.indexOf(s.role) >= 0 && String(val.subject || old.subject || '') && !lmsCanSubject_(s, String(val.subject || old.subject)))
+              return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
             if (LMS_GRADER_ROLES.indexOf(s.role) >= 0) return put('logs', key, Object.assign({}, old, {
               instructorFeedback: String(val.instructorFeedback || ''), subject: String(val.subject || old.subject || ''),
               score: val.score === undefined ? (old.score === undefined ? '' : old.score)
@@ -422,6 +554,7 @@ function lmsChangePassword_(s, oldPass, newPass) {
   } else {
     const acc = lmsRead_('staff').map[s.userId];
     if (!acc || String(acc.password) !== oldPass) throw new Error('รหัสผ่านเดิมไม่ถูกต้อง');
+    if (acc.role === 'teacher' && newPass === LMS_TEACHER_DEFAULT_PASSWORD) throw new Error('กรุณาตั้งรหัสผ่านใหม่ที่ไม่ใช่ค่าเริ่มต้น ' + LMS_TEACHER_DEFAULT_PASSWORD);
     lmsWriteMany_('staff', { [s.userId]: Object.assign({}, acc, { password: newPass }) }, s.username);
   }
   return Object.assign({ ok: true }, lmsData_(s));
