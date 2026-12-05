@@ -216,6 +216,7 @@ function lmsHandle_(body) {
     case 'lmsSave': return withLock_(() => lmsSave_(user, body.changes || {}));
     case 'lmsChangePassword': return withLock_(() => lmsChangePassword_(user, body.oldPassword, body.newPassword));
     case 'lmsSetEmail': return withLock_(() => lmsSetEmail_(user, body.email));
+    case 'lmsSetStudentEmail': return withLock_(() => lmsSetStudentEmail_(user, body.studentId, body.email));
     case 'lmsLogout':
       CacheService.getScriptCache().remove('lms:' + body.token);
       return { ok: true };
@@ -227,7 +228,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-04';
+const LMS_VERSION = '2026-12-05';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -332,7 +333,7 @@ function lmsData_(s) {
       postAssessmentLocked: settings.postAssessmentLocked,
       practiceLinks: settings.practiceLinks,
       studentCount: students.length,
-      students: isStaff ? students.map(x => isAdmin ? x : omit(x, 'pin')) : students.filter(x => x.id === uid).map(x => omit(x, 'pin')),
+      students: lmsStudentsFor_(s, students),
       teacherAccounts: staffOf('teacher'),
       taAccounts: staffOf('ta'),
       myEmail: String(((s.role === 'student' ? students.find(x => x.id === uid) : staff.find(x => x.id === uid)) || {}).email || ''),
@@ -352,6 +353,75 @@ function lmsData_(s) {
       reviews: isStaff ? lmsRead_('reviews').map : filterKeys(lmsRead_('reviews').map, k => k.indexOf(uid + '_') === 0),
     }
   };
+}
+
+/**
+ * ข้อมูลนักศึกษาตามสิทธิ์ (เอกสาร 5/12/2569)
+ * - Admin: ทุกอย่าง (รวมสถานะลงทะเบียน/ยอดชำระใน registration)
+ * - อาจารย์: ข้อมูลใบสมัคร (application) ของทุกคน — ไม่เห็น registration และ PIN
+ * - TA: เฉพาะชื่อ รหัส ประเภท สถานะ และอีเมล (เพื่อแก้อีเมลลืมรหัสผ่าน) — ไม่เห็นข้อมูลใบสมัคร
+ * - นักศึกษา: เฉพาะของตนเอง รวมข้อมูลใบสมัครที่ตนกรอก — ไม่เห็น registration และ PIN
+ */
+function lmsStudentsFor_(s, students) {
+  const strip = (x, keys) => { const c = Object.assign({}, x); keys.forEach(k => delete c[k]); return c; };
+  if (s.role === 'admin') return students;
+  if (s.role === 'teacher') return students.map(x => strip(x, ['pin', 'registration']));
+  if (s.role === 'ta') return students.map(x => ({ id: x.id, code: x.code, seq: x.seq, name: x.name, nickname: x.nickname, type: x.type, status: x.status, email: x.email || '' }));
+  return students.filter(x => x.id === s.userId).map(x => strip(x, ['pin', 'registration']));
+}
+
+/** Admin / TA แก้อีเมลลืมรหัสผ่านของนักศึกษา (กรณีพิมพ์ผิดหรืออีเมลใช้ไม่ได้) */
+function lmsSetStudentEmail_(s, studentId, email) {
+  if (s.role !== 'admin' && s.role !== 'ta') throw new Error('เฉพาะผู้ดูแลระบบหรือผู้ช่วยสอน (TA)');
+  const raw = String(email || '').trim();
+  const norm = lmsEmailNorm_(raw);
+  if (raw && !norm) throw new Error('รูปแบบอีเมลไม่ถูกต้อง');
+  const st = lmsRead_('students').map[String(studentId || '')];
+  if (!st) throw new Error('ไม่พบนักศึกษา');
+  lmsWriteMany_('students', { [st.id]: Object.assign({}, st, { email: norm }) }, s.username);
+  return Object.assign({ ok: true }, lmsData_(s));
+}
+
+/**
+ * ★ นำเข้ารายชื่อ + ข้อมูลใบสมัครจาก LmsRoster.gs (ประกาศรายชื่อ 5/12/2569 + ไฟล์ VOCP_admissions_codes)
+ * - จับคู่ด้วยรหัส (เช่น 01-043): มีแล้ว = เติมข้อมูลใบสมัคร/ลงทะเบียน (ไม่แตะ PIN การเช็กชื่อ หรือบันทึกอื่น)
+ * - ยังไม่มี = เพิ่มนักศึกษาใหม่ PIN 1234
+ * - ไม่ลบใคร: คนที่อยู่ในระบบแต่ไม่อยู่ในรายชื่อใหม่ จะแสดงใน Execution log ให้ตรวจ
+ * - อีเมลลืมรหัสผ่าน: ใช้อีเมลจากใบสมัคร เฉพาะคนที่ยังไม่มีอีเมลในระบบ
+ * - สำรองแท็บ "LMS นักศึกษา" เป็นแท็บซ่อนก่อนทุกครั้ง · รันซ้ำได้
+ */
+function lmsImportRoster() {
+  if (typeof LMS_ROSTER === 'undefined' || !LMS_ROSTER.length) throw new Error('ไม่พบ LMS_ROSTER ใน LmsRoster.gs');
+  return withLock_(() => {
+    const ss = ss_();
+    const stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HHmm');
+    const sh = ss.getSheetByName(LMS_COLL.students.sheet);
+    if (sh && sh.getLastRow() > 1) sh.copyTo(ss).setName(('สำรอง LMS ' + stamp + ' students').slice(0, 99)).hideSheet();
+    const cur = lmsRead_('students').map;
+    const byCode = {};
+    Object.keys(cur).forEach(k => { byCode[String(cur[k].code || '').trim()] = cur[k]; });
+    const writes = {}, added = [], updated = [];
+    LMS_ROSTER.forEach(r => {
+      const old = byCode[r.code];
+      const app = r.application || {};
+      const base = old ? Object.assign({}, old) : { id: 'ST-' + r.code, code: r.code, seq: r.seq, pin: '1234', status: 'กำลังศึกษา', notes: '' };
+      const rec = Object.assign(base, {
+        name: r.name || base.name, type: r.type || base.type, nickname: base.nickname || app.nickname || '',
+        province: app.province || base.province || '', education: app.education || base.education || '',
+        profession: app.profession || base.profession || '',
+        application: app, registration: Object.assign({}, base.registration || {}, r.registration || {}),
+      });
+      if (!rec.email) rec.email = lmsEmailNorm_(app.email);
+      writes[rec.id] = rec;
+      (old ? updated : added).push(r.code + ' ' + rec.name);
+    });
+    lmsWriteMany_('students', writes, 'import-roster');
+    const rosterCodes = LMS_ROSTER.map(r => r.code);
+    const notInRoster = Object.keys(cur).map(k => cur[k]).filter(x => rosterCodes.indexOf(String(x.code || '').trim()) < 0);
+    Logger.log('นำเข้ารายชื่อ: อัปเดต ' + updated.length + ' คน · เพิ่มใหม่ ' + added.length + ' คน · รวมในระบบ ' + Object.keys(lmsRead_('students').map).length + ' คน');
+    if (added.length) Logger.log('เพิ่มใหม่ (PIN 1234):\n' + added.join('\n'));
+    if (notInRoster.length) Logger.log('⚠️ อยู่ในระบบแต่ไม่อยู่ในรายชื่อใหม่ (ยังไม่ลบ — ให้ Admin ตรวจ):\n' + notInRoster.map(x => x.code + ' ' + x.name).join('\n'));
+  });
 }
 
 /** key ของการส่งการบ้าน = "<assignmentId>_<studentId>" */
