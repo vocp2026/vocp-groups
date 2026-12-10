@@ -42,7 +42,9 @@ const LMS_COLL = {
 
 /** คลังเอกสาร: บทบาทที่เพิ่ม/ลบเอกสารได้ (อาจารย์เฉพาะรายวิชาของตน · Admin ทุกหมวด) — เพิ่ม 'ta' ได้ถ้าต้องการ */
 const LMS_MATERIAL_ROLES = ['teacher', 'admin'];
-const LMS_MATERIAL_SUBJECTS = ['จว 001', 'จว 002', 'จว 003', 'จว 004', 'ทั่วไป'];
+/** หมวดที่ไม่ใช่รายวิชา: Admin และสังฆมิตตาเพิ่มได้ ('ทั่วไป' = หมวดเดิม เก็บไว้ให้ข้อมูลเก่าใช้ได้) */
+const LMS_MATERIAL_EXTRA = ['เอกสารปฏิบัติธรรม', 'อื่นๆ', 'ทั่วไป'];
+const LMS_MATERIAL_SUBJECTS = ['จว 001', 'จว 002', 'จว 003', 'จว 004'].concat(LMS_MATERIAL_EXTRA);
 const LMS_MATERIAL_MAX_BYTES = 15 * 1024 * 1024;
 const LMS_MATERIAL_FOLDER_NAME = 'LMS เอกสารประกอบการสอน ป.จว. รุ่นที่ 1';
 
@@ -248,7 +250,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-11';
+const LMS_VERSION = '2026-12-11b';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -772,13 +774,13 @@ function lmsMaterialsFolder_() {
   return folder;
 }
 
-/** Admin ได้ทุกหมวด · อาจารย์เฉพาะรายวิชาของตน (ไม่รวมหมวด "ทั่วไป") */
+/** Admin ได้ทุกหมวด · อาจารย์เฉพาะรายวิชาของตน (ไม่รวมหมวดเอกสารปฏิบัติธรรม / อื่นๆ) */
 function lmsCanMaterial_(s, subj) {
   if (LMS_MATERIAL_SUBJECTS.indexOf(String(subj || '')) < 0) return false;
   if (lmsIsSangha_(s)) return true;
   if (LMS_MATERIAL_ROLES.indexOf(s.role) < 0) return false;
   if (s.role === 'admin') return true;
-  if (s.role === 'ta') return subj !== 'ทั่วไป';
+  if (s.role === 'ta') return LMS_MATERIAL_EXTRA.indexOf(subj) < 0;
   return lmsCanSubject_(s, subj);
 }
 
