@@ -222,7 +222,8 @@
                 assignments: [],
                 submissions: {},
                 reviews: {},
-                replays: []
+                replays: [],
+                materials: []
             };
         }
 
@@ -411,7 +412,7 @@
             return d;
         }
 
-        const SYNC_ARRAYS = ['students', 'teacherAccounts', 'taAccounts', 'sessions', 'replays', 'logs', 'assignments'];
+        const SYNC_ARRAYS = ['students', 'teacherAccounts', 'taAccounts', 'sessions', 'replays', 'logs', 'assignments', 'materials'];
         const SYNC_OBJECTS = ['attendance', 'selfAssessments', 'practiceByUser', 'courseReflections', 'submissions', 'reviews'];
 
         function syncCollections(data) {
@@ -3749,6 +3750,422 @@
             </div>`;
         }
 
+        // =========================================================================
+        // 11. คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569)
+        //     ไฟล์เก็บใน Google Drive ของ Apps Script · รายการเก็บในแท็บ "LMS เอกสารประกอบการสอน"
+        //     อาจารย์เพิ่ม/ลบได้เฉพาะรายวิชาของตน · Admin ทุกหมวด · ทุกคนเปิดดูและดาวน์โหลดได้ (เซิร์ฟเวอร์ตรวจสิทธิ์ซ้ำ)
+        // =========================================================================
+        const MATERIALS_SERVER_VERSION = '2026-12-11';
+        const MATERIAL_MAX_MB = 15;
+        const MATERIAL_GROUPS = SUBJECTS.concat([{ code: 'ทั่วไป', name: 'เอกสารหลักสูตร คู่มือ และแบบฟอร์ม' }]);
+        let materialFilter = 'all';
+        let materialQuery = '';
+        let materialMode = 'file';
+        let materialBusy = false;
+        let materialDeleteArmed = '';
+
+        function materialsServerReady() { return serverVersion !== null && serverVersion >= MATERIALS_SERVER_VERSION; }
+        function isSanghaUser() { return currentSession?.role === 'student' && !!currentSession.sangha && !!appData.sangha; }
+        function canManageMaterial(subj) {
+            const r = currentSession?.role;
+            if (r === 'admin' || isSanghaUser()) return MATERIAL_GROUPS.some(g => g.code === subj);
+            return r === 'teacher' && subj !== 'ทั่วไป' && (currentSession.subjects || []).includes(subj);
+        }
+        function myMaterialGroups() { return MATERIAL_GROUPS.filter(g => canManageMaterial(g.code)); }
+        // สังฆมิตตาลบได้เฉพาะเอกสารที่ตนเพิ่ม (เซิร์ฟเวอร์ตรวจซ้ำ)
+        function canDeleteMaterial(m) {
+            if (!canManageMaterial(m.subject)) return false;
+            return !isSanghaUser() || m.addedById === currentSession.userId;
+        }
+        function safeHttps(u) { return /^https:\/\//i.test(String(u || '')) ? String(u) : ''; }
+
+        function renderMaterialsTab() {
+            const all = Array.isArray(appData.materials) ? appData.materials : [];
+            const q = materialQuery.trim().toLowerCase();
+            const list = all.filter(m => (materialFilter === 'all' || m.subject === materialFilter)
+                && (!q || [m.title, m.note, m.fileName, m.addedBy].join(' ').toLowerCase().includes(q)));
+            const groups = MATERIAL_GROUPS.map(g => ({ g, items: list.filter(m => m.subject === g.code)
+                .sort((a, b) => String(b.addedAt || '').localeCompare(String(a.addedAt || ''))) })).filter(x => x.items.length);
+            const mine = myMaterialGroups();
+            const thDate = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }); };
+            const row = m => {
+                const view = safeHttps(m.url), dl = safeHttps(m.downloadUrl);
+                const badge = m.kind === 'file' ? (String(m.fileName || '').split('.').pop() || 'ไฟล์').toUpperCase().slice(0, 4) : 'ลิงก์';
+                const meta = [m.session ? `คาบที่ ${escapeHTML(m.session)}` : '', m.addedBy ? `โดย ${escapeHTML(m.addedBy)}` : '', thDate(m.addedAt), m.fileSize ? escapeHTML(m.fileSize) : ''].filter(Boolean).join(' • ');
+                const armed = materialDeleteArmed === m.id;
+                return `
+                <div class="p-4 rounded-2xl border border-cream-200 bg-white flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div class="w-12 h-14 shrink-0 rounded-lg bg-indigo-50 border border-indigo-200 grid place-items-center font-bold text-indigo-900 text-[11px]">${escapeHTML(badge)}</div>
+                    <div class="flex-1 min-w-0">
+                        <div class="font-bold text-sm text-earth-800 break-words">${escapeHTML(m.title)}</div>
+                        ${m.note ? `<div class="text-gray-700">${escapeHTML(m.note)}</div>` : ''}
+                        <div class="text-gray-500">${meta}</div>
+                    </div>
+                    <div class="flex flex-wrap gap-2 shrink-0">
+                        ${view ? `<a href="${escapeHTML(view)}" target="_blank" rel="noopener" class="px-4 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200 font-bold">${m.kind === 'file' ? 'เปิดดู' : 'เปิดลิงก์'}</a>` : ''}
+                        ${dl ? `<a href="${escapeHTML(dl)}" target="_blank" rel="noopener" class="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold">ดาวน์โหลด</a>` : ''}
+                        ${canManageMaterial(m.subject) && materialsServerReady() ? `<button type="button" onclick="openMaterialEditor('${escapeHTML(m.id)}')" class="px-4 py-2.5 rounded-xl bg-white text-earth-800 border border-cream-200 hover:bg-cream-100 font-bold">แก้ไข</button>` : ''}
+                        ${canDeleteMaterial(m) && materialsServerReady() ? `<button type="button" onclick="deleteMaterial('${escapeHTML(m.id)}')" class="px-4 py-2.5 rounded-xl border font-bold ${armed ? 'bg-red-600 text-white border-red-700' : 'bg-white text-red-700 border-red-300 hover:bg-red-50'}">${armed ? 'กดอีกครั้งเพื่อลบ' : 'ลบ'}</button>` : ''}
+                    </div>
+                </div>`;
+            };
+            const form = !mine.length ? '' : !materialsServerReady() ? `
+                <div class="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 font-semibold">
+                    ยังเพิ่มเอกสารไม่ได้: ผู้ดูแลระบบต้องวางไฟล์ Lms.gs เวอร์ชัน ${MATERIALS_SERVER_VERSION} รันฟังก์ชัน lmsAuthorizeDrive แล้วกด จัดการการทำให้ใช้งานได้ → ✏️ → เวอร์ชันใหม่
+                </div>` : `
+                <form onsubmit="submitMaterial(event)" class="p-5 rounded-2xl bg-white border-2 border-indigo-200 space-y-3">
+                    <div class="font-bold text-sm text-earth-800">เพิ่มเอกสาร${currentSession.role === 'teacher' ? ' (รายวิชาของท่าน)' : isSanghaUser() ? ' (หน้าที่สังฆมิตตา)' : ''}</div>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="materialMode='file'; renderApp();" class="px-4 py-2 rounded-xl font-bold border ${materialMode === 'file' ? 'bg-indigo-700 text-white border-indigo-800' : 'bg-white text-indigo-900 border-indigo-200'}">📎 อัปโหลดไฟล์</button>
+                        <button type="button" onclick="materialMode='link'; renderApp();" class="px-4 py-2 rounded-xl font-bold border ${materialMode === 'link' ? 'bg-indigo-700 text-white border-indigo-800' : 'bg-white text-indigo-900 border-indigo-200'}">🔗 วางลิงก์</button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div><label class="block font-bold mb-1">รายวิชา</label>
+                            <select id="mat-subject" class="w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-cream-50">${mine.map(g => `<option value="${escapeHTML(g.code)}" ${materialFilter === g.code ? 'selected' : ''}>${escapeHTML(g.code)} ${escapeHTML(g.name)}</option>`).join('')}</select></div>
+                        <div><label class="block font-bold mb-1">คาบ/ครั้งที่ (ถ้ามี)</label>
+                            <input id="mat-session" type="text" inputmode="numeric" placeholder="เช่น 3" class="w-full px-3 py-2.5 rounded-xl border border-cream-200"></div>
+                        <div><label class="block font-bold mb-1">ชื่อเอกสาร</label>
+                            <input id="mat-title" type="text" required placeholder="เช่น สไลด์ประกอบการบรรยาย" class="w-full px-3 py-2.5 rounded-xl border border-cream-200"></div>
+                    </div>
+                    <div><label class="block font-bold mb-1">คำอธิบายสั้น ๆ (ถ้ามี)</label>
+                        <input id="mat-note" type="text" placeholder="เช่น อ่านก่อนเข้าเรียน" class="w-full px-3 py-2.5 rounded-xl border border-cream-200"></div>
+                    ${materialMode === 'file' ? `
+                    <div><label class="block font-bold mb-1">ไฟล์ (PDF, Word, PowerPoint, Excel, รูปภาพ — ไม่เกิน ${MATERIAL_MAX_MB} MB)</label>
+                        <input id="mat-file" type="file" class="w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-cream-50"></div>` : `
+                    <div><label class="block font-bold mb-1">ลิงก์ (ขึ้นต้นด้วย https:// เช่น Google Drive ที่ตั้งค่า "ทุกคนที่มีลิงก์ดูได้")</label>
+                        <input id="mat-url" type="url" placeholder="https://drive.google.com/..." class="w-full px-3 py-2.5 rounded-xl border border-cream-200"></div>`}
+                    <button type="submit" ${materialBusy ? 'disabled' : ''} class="px-6 py-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold disabled:opacity-60">${materialBusy ? 'กำลังอัปโหลด…' : 'บันทึกเอกสารเข้าคลัง'}</button>
+                    <p class="text-gray-500">ไฟล์ที่อัปโหลดเก็บใน Google Drive ของหลักสูตร และตั้งค่าให้ผู้มีลิงก์เปิดดูได้ นักศึกษาจะเห็นเอกสารทันที</p>
+                </form>`;
+            return `
+            <div class="space-y-5 text-xs">
+                <div class="p-5 rounded-2xl bg-gradient-to-r from-indigo-800 via-teal-700 to-earth-800 text-white shadow-sm">
+                    <h2 class="text-lg font-bold">เอกสารประกอบการสอน</h2>
+                    <p class="text-indigo-100">เลือกรายวิชา แล้วกด "เปิดดู" หรือ "ดาวน์โหลด" เอกสารที่ต้องการ</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="materialFilter='all'; renderApp();" class="px-4 py-2.5 rounded-xl font-bold border ${materialFilter === 'all' ? 'bg-earth-800 text-white border-earth-800' : 'bg-white text-earth-800 border-cream-200'}">ทั้งหมด (${all.length})</button>
+                    ${MATERIAL_GROUPS.map(g => `<button type="button" onclick="materialFilter='${g.code}'; renderApp();" class="px-4 py-2.5 rounded-xl font-bold border ${materialFilter === g.code ? 'bg-earth-800 text-white border-earth-800' : 'bg-white text-earth-800 border-cream-200'}">${g.code} (${all.filter(m => m.subject === g.code).length})</button>`).join('')}
+                </div>
+                <input id="mat-search" type="search" value="${escapeHTML(materialQuery)}" oninput="materialQuery=this.value; renderApp();" placeholder="ค้นหาชื่อเอกสาร…" class="w-full px-4 py-3 rounded-xl border border-cream-200 bg-white">
+                ${groups.length ? groups.map(x => `
+                    <div class="space-y-2">
+                        <div class="font-bold text-sm text-earth-800 pt-2">${escapeHTML(x.g.code)} ${escapeHTML(x.g.name)}</div>
+                        ${x.items.map(row).join('')}
+                    </div>`).join('') : `<div class="p-8 rounded-2xl border-2 border-dashed border-cream-200 text-center text-gray-500">${all.length ? 'ไม่พบเอกสารที่ตรงกับคำค้นหา' : 'ยังไม่มีเอกสารในคลัง อาจารย์ผู้สอนจะทยอยเพิ่มเอกสารที่นี่'}</div>`}
+                ${form}
+            </div>`;
+        }
+
+        function readFileBase64(file) {
+            return new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+                r.onerror = () => reject(new Error('อ่านไฟล์ไม่สำเร็จ'));
+                r.readAsDataURL(file);
+            });
+        }
+
+        window.submitMaterial = async function(event) {
+            event.preventDefault();
+            if (materialBusy) return;
+            const v = id => (document.getElementById(id)?.value || '').trim();
+            const subject = v('mat-subject'), title = v('mat-title');
+            if (!canManageMaterial(subject)) { showToast('บัญชีนี้เพิ่มเอกสารในรายวิชานี้ไม่ได้', 'error'); return; }
+            if (!title) { showToast('กรุณาใส่ชื่อเอกสาร', 'error'); return; }
+            const base = { subject, title, session: v('mat-session'), note: v('mat-note') };
+            if (materialMode === 'link') {
+                const url = v('mat-url');
+                if (!safeHttps(url)) { showToast('ลิงก์ต้องขึ้นต้นด้วย https://', 'error'); return; }
+                appData.materials = (appData.materials || []).concat([Object.assign({ id: `MAT-${Date.now()}`, kind: 'link', url,
+                    addedBy: currentSession.displayName, addedById: currentSession.userId, addedAt: new Date().toISOString() }, base)]);
+                saveAppData(appData);
+                materialFilter = subject;
+                showToast('เพิ่มลิงก์เอกสารแล้ว');
+                renderApp();
+                return;
+            }
+            const file = document.getElementById('mat-file')?.files?.[0];
+            if (!file) { showToast('กรุณาเลือกไฟล์', 'error'); return; }
+            if (file.size > MATERIAL_MAX_MB * 1048576) { showToast(`ไฟล์ใหญ่เกิน ${MATERIAL_MAX_MB} MB กรุณาวางลิงก์ Google Drive แทน`, 'error'); return; }
+            materialBusy = true; renderApp();
+            try {
+                const dataBase64 = await readFileBase64(file);
+                const r = await lmsCall('lmsUploadMaterial', Object.assign({ fileName: file.name, mimeType: file.type || 'application/octet-stream', dataBase64 }, base));
+                appData.materials = (appData.materials || []).concat([r.item]);
+                if (syncSnapshot) { syncSnapshot.materials = syncSnapshot.materials || {}; syncSnapshot.materials[r.item.id] = JSON.stringify(r.item); }
+                materialFilter = subject;
+                showToast(`อัปโหลด "${file.name}" เรียบร้อยแล้ว`);
+            } catch (e) {
+                if (e.auth) { handleAuthExpired(e.message); return; }
+                showToast(e.message || 'อัปโหลดไม่สำเร็จ', 'error');
+            } finally {
+                materialBusy = false; renderApp();
+            }
+        };
+
+        window.openMaterialEditor = function(id) {
+            const m = (appData.materials || []).find(x => x.id === id);
+            if (!m || !canManageMaterial(m.subject)) return;
+            const inp = 'w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-white';
+            openModal(`แก้ไขเอกสาร • ${m.title || ''}`, `
+            <form onsubmit="saveMaterialEdit(event, '${escapeHTML(m.id)}')" class="space-y-3 text-xs">
+                <div><label class="block font-bold mb-1">รายวิชา</label>
+                    <select id="me-subject" class="${inp}">${myMaterialGroups().map(g => `<option value="${escapeHTML(g.code)}" ${g.code === m.subject ? 'selected' : ''}>${escapeHTML(g.code)} ${escapeHTML(g.name)}</option>`).join('')}</select></div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div><label class="block font-bold mb-1">คาบ/ครั้งที่</label><input id="me-session" type="text" value="${escapeHTML(m.session || '')}" class="${inp}"></div>
+                    <div class="sm:col-span-2"><label class="block font-bold mb-1">ชื่อเอกสาร</label><input id="me-title" type="text" required value="${escapeHTML(m.title || '')}" class="${inp}"></div>
+                </div>
+                <div><label class="block font-bold mb-1">คำอธิบายสั้น ๆ</label><input id="me-note" type="text" value="${escapeHTML(m.note || '')}" class="${inp}"></div>
+                ${m.kind === 'link' ? `<div><label class="block font-bold mb-1">ลิงก์ (https://)</label><input id="me-url" type="url" value="${escapeHTML(m.url || '')}" class="${inp}"></div>` : `<div class="text-gray-600">ไฟล์: ${escapeHTML(m.fileName || '-')} (หากต้องการเปลี่ยนไฟล์ ให้เพิ่มเอกสารใหม่แล้วลบรายการนี้)</div>`}
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold">บันทึกการแก้ไข</button>
+            </form>`);
+        };
+
+        window.saveMaterialEdit = function(event, id) {
+            event.preventDefault();
+            const m = (appData.materials || []).find(x => x.id === id);
+            if (!m || !canManageMaterial(m.subject)) return;
+            const v = k => (document.getElementById(k)?.value || '').trim();
+            const subject = v('me-subject'), title = v('me-title');
+            if (!canManageMaterial(subject)) { showToast('บัญชีนี้ย้ายเอกสารไปรายวิชานี้ไม่ได้', 'error'); return; }
+            if (!title) { showToast('กรุณาใส่ชื่อเอกสาร', 'error'); return; }
+            const next = Object.assign({}, m, { subject, title, session: v('me-session'), note: v('me-note') });
+            if (m.kind === 'link') {
+                const url = v('me-url');
+                if (!safeHttps(url)) { showToast('ลิงก์ต้องขึ้นต้นด้วย https://', 'error'); return; }
+                next.url = url;
+            }
+            appData.materials = appData.materials.map(x => x.id === id ? next : x);
+            saveAppData(appData);
+            closeModal();
+            showToast('บันทึกการแก้ไขเอกสารแล้ว');
+            renderApp();
+        };
+
+        window.deleteMaterial = function(id) {
+            const m = (appData.materials || []).find(x => x.id === id);
+            if (!m || !canDeleteMaterial(m)) return;
+            if (materialDeleteArmed !== id) {
+                materialDeleteArmed = id; renderApp();
+                setTimeout(() => { if (materialDeleteArmed === id) { materialDeleteArmed = ''; renderApp(); } }, 4000);
+                return;
+            }
+            materialDeleteArmed = '';
+            appData.materials = appData.materials.filter(x => x.id !== id);
+            saveAppData(appData);
+            showToast('ลบเอกสารแล้ว', 'info');
+            renderApp();
+        };
+
+        // =========================================================================
+        // 12. หน้าที่สังฆมิตตา (เอกสาร 11/12/2569)
+        //     นักศึกษาที่ Admin ติ๊ก "ทำหน้าที่สังฆมิตตา": เช็กชื่อแทนเพื่อน · ติดตามการส่งการบ้าน
+        //     · เพิ่ม/แก้ไขการบ้านทุกรายวิชา · เพิ่ม/แก้ไขคลังเอกสาร (เซิร์ฟเวอร์ตรวจสิทธิ์ซ้ำทุกครั้ง)
+        // =========================================================================
+        let sanghaSub = 'att';
+        let sanghaSessionId = '';
+        let sanghaSubject = 'จว 001';
+        let sanghaQuery = '';
+        let sanghaHwOpen = '';
+        let sanghaBusy = '';
+
+        function sanghaStudents() {
+            const q = sanghaQuery.trim().toLowerCase();
+            return ((appData.sangha && appData.sangha.students) || [])
+                .filter(st => !q || [st.code, st.name, st.nickname, st.groupName].join(' ').toLowerCase().includes(q))
+                .sort((a, b) => String(a.code).localeCompare(String(b.code)));
+        }
+        function sanghaSubjectPicker() {
+            return `<div class="flex flex-wrap gap-2">${SUBJECTS.map(s => `<button type="button" onclick="sanghaSubject='${s.code}'; sanghaHwOpen=''; renderApp();" class="px-3.5 py-2 rounded-xl font-bold border ${sanghaSubject === s.code ? 'bg-amber-600 text-white border-amber-700' : 'bg-white text-earth-800 border-cream-200 hover:bg-cream-100'}">${escapeHTML(s.code)} <span class="font-normal hidden sm:inline">${escapeHTML(s.name)}</span></button>`).join('')}</div>`;
+        }
+
+        function renderSanghaTab() {
+            if (!materialsServerReady()) {
+                return `<div class="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 text-xs font-semibold">หน้าที่สังฆมิตตาจะใช้ได้เมื่อผู้ดูแลระบบอัปเดต Apps Script เป็นเวอร์ชัน ${MATERIALS_SERVER_VERSION}</div>`;
+            }
+            const tabs = [['att', '✅ เช็กชื่อนักศึกษา'], ['hw', '📋 ติดตามการส่งการบ้าน'], ['asg', '📝 เพิ่ม / แก้ไขการบ้าน'], ['docs', '📚 คลังเอกสาร']];
+            const body = sanghaSub === 'hw' ? renderSanghaHomework() : sanghaSub === 'asg' ? renderSanghaAssignments()
+                : sanghaSub === 'docs' ? `<div class="space-y-3"><p class="text-gray-700">สังฆมิตตาเพิ่มและแก้ไขเอกสารได้ทุกหมวด ลบได้เฉพาะเอกสารที่ตนเพิ่ม</p><button type="button" onclick="goTab('materials')" class="px-5 py-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold">เปิดคลังเอกสารประกอบการสอน</button></div>`
+                : renderSanghaAttendance();
+            return `
+            <div class="space-y-5 text-xs">
+                <div class="p-5 rounded-2xl bg-gradient-to-r from-amber-600 via-amber-700 to-earth-800 text-white shadow-sm">
+                    <h2 class="text-lg font-bold">🌟 หน้าที่สังฆมิตตา</h2>
+                    <p class="text-amber-50">เกื้อกูลการเรียนรู้ของเพื่อน: เช็กชื่อ ติดตามการส่งการบ้าน เพิ่มและแก้ไขการบ้าน และดูแลคลังเอกสาร — ทุกการบันทึกระบุชื่อผู้ทำ</p>
+                </div>
+                <div class="flex items-center gap-2 overflow-x-auto pb-1">
+                    ${tabs.map(([id, label]) => `<button type="button" onclick="sanghaSub='${id}'; renderApp();" class="px-4 py-2.5 rounded-xl whitespace-nowrap font-bold transition ${sanghaSub === id ? 'bg-earth-800 text-white shadow-sm' : 'bg-white text-earth-800 border border-cream-200 hover:bg-cream-100'}">${label}</button>`).join('')}
+                </div>
+                <div class="bg-white p-5 sm:p-6 rounded-2xl border border-cream-200">${body}</div>
+            </div>`;
+        }
+
+        function renderSanghaAttendance() {
+            const sessions = (appData.sessions || []).slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+            if (!sanghaSessionId || !sessions.some(s => s.id === sanghaSessionId)) sanghaSessionId = pickTeachSession(sessions);
+            const att = (appData.sangha && appData.sangha.attendance) || {};
+            const list = sanghaStudents();
+            const all = (appData.sangha && appData.sangha.students) || [];
+            const inCount = all.filter(st => (att[`${st.id}_${sanghaSessionId}`] || {}).checkInTime).length;
+            const cell = (st, field, label) => {
+                const rec = att[`${st.id}_${sanghaSessionId}`] || {};
+                const by = rec[field === 'checkInTime' ? 'proxyCheckInBy' : 'proxyCheckOutBy'] || '';
+                const busy = sanghaBusy === `${st.id}_${field}`;
+                if (rec[field]) {
+                    return `<div><span class="font-bold text-emerald-800">${escapeHTML(rec[field])}</span>${by ? `<div class="text-[11px] text-gray-500">เช็กแทนโดย ${escapeHTML(by)}</div>` : ''}
+                        ${/\(สังฆมิตตา\)/.test(by) ? `<button type="button" onclick="sanghaMark('${escapeHTML(st.id)}','${field}',false)" class="mt-1 px-2 py-1 rounded-lg bg-red-50 text-red-700 font-semibold">ล้าง</button>` : ''}</div>`;
+                }
+                return `<button type="button" ${busy ? 'disabled' : ''} onclick="sanghaMark('${escapeHTML(st.id)}','${field}',true)" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold disabled:opacity-60">${busy ? 'กำลังบันทึก…' : label}</button>`;
+            };
+            return `
+            <div class="space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="sm:col-span-2"><label class="block font-bold mb-1">คาบเรียน</label>
+                        <select onchange="sanghaSessionId=this.value; renderApp();" class="w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-cream-50">${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === sanghaSessionId ? 'selected' : ''}>${formatThaiDate(s.date)} • ${escapeHTML(s.title || '')}</option>`).join('')}</select></div>
+                    <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div class="text-gray-600">เช็กชื่อเข้าแล้ว</div><div class="text-lg font-bold text-emerald-900">${inCount} / ${all.length} คน</div></div>
+                </div>
+                <input id="sangha-search" type="search" value="${escapeHTML(sanghaQuery)}" oninput="sanghaQuery=this.value; renderApp();" placeholder="ค้นหารหัส ชื่อ ชื่อเล่น หรือกลุ่ม…" class="w-full px-4 py-3 rounded-xl border border-cream-200">
+                <div class="overflow-x-auto border border-cream-200 rounded-xl">
+                    <table class="w-full text-left border-collapse min-w-[560px]">
+                        <thead><tr class="bg-amber-50 text-earth-800 border-b border-cream-200"><th class="p-2.5">นักศึกษา</th><th class="p-2.5">เวลาเข้า</th><th class="p-2.5">เวลาออก</th><th class="p-2.5">สถานะจากอาจารย์</th></tr></thead>
+                        <tbody class="divide-y divide-cream-200">
+                            ${list.map(st => `<tr class="align-top">
+                                <td class="p-2.5"><b>${escapeHTML(st.code)}</b> ${escapeHTML(st.name)}${st.nickname ? ` <span class="text-sage-700">(${escapeHTML(st.nickname)})</span>` : ''}</td>
+                                <td class="p-2.5">${cell(st, 'checkInTime', 'เช็กเข้า')}</td>
+                                <td class="p-2.5">${cell(st, 'checkOutTime', 'เช็กออก')}</td>
+                                <td class="p-2.5">${escapeHTML((att[`${st.id}_${sanghaSessionId}`] || {}).teacherStatus || '-')}</td>
+                            </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>
+                <p class="text-gray-500">ล้างได้เฉพาะเวลาที่สังฆมิตตาเช็กแทนไว้ สถานะ มา/สาย/ลา/ขาด บันทึกโดยอาจารย์ผู้สอน</p>
+            </div>`;
+        }
+
+        window.sanghaMark = async function(studentId, field, on) {
+            if (!isSanghaUser() || sanghaBusy) return;
+            sanghaBusy = `${studentId}_${field}`; renderApp();
+            try {
+                const value = on ? new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.' : '';
+                const r = await lmsCall('lmsSanghaAttendance', { studentId, sessionId: sanghaSessionId, field, value });
+                appData.sangha.attendance[`${studentId}_${sanghaSessionId}`] = r.record;
+                showToast(on ? `บันทึก${field === 'checkInTime' ? 'เวลาเข้า' : 'เวลาออก'} ${value} แล้ว` : 'ล้างเวลาแล้ว');
+            } catch (e) {
+                if (e.auth) { handleAuthExpired(e.message); return; }
+                showToast(e.message || 'บันทึกไม่สำเร็จ', 'error');
+            } finally {
+                sanghaBusy = ''; renderApp();
+            }
+        };
+
+        function renderSanghaHomework() {
+            const asgs = sortAssignments((appData.assignments || []).filter(a => a.subject === sanghaSubject));
+            const submitted = (appData.sangha && appData.sangha.submitted) || {};
+            const all = (appData.sangha && appData.sangha.students) || [];
+            const sentOf = a => all.filter(st => submitted[subKey(a.id, st.id)]);
+            const missingAll = all.map(st => ({ st, n: asgs.filter(a => !submitted[subKey(a.id, st.id)]).length })).filter(x => x.n > 0).sort((a, b) => b.n - a.n);
+            return `
+            <div class="space-y-4">
+                ${sanghaSubjectPicker()}
+                ${asgs.length === 0 ? '<div class="p-6 text-center text-gray-500 rounded-xl border border-dashed border-cream-200">ยังไม่มีการบ้านในวิชานี้</div>' : `
+                <div class="space-y-2">
+                    ${asgs.map(a => {
+                        const sent = sentOf(a), pct = all.length ? Math.round(sent.length * 100 / all.length) : 0;
+                        const open = sanghaHwOpen === a.id;
+                        const missing = all.filter(st => !submitted[subKey(a.id, st.id)]);
+                        return `<div class="p-4 rounded-xl border border-cream-200 bg-white space-y-2">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <div><div class="font-bold text-sm text-earth-800">${escapeHTML(a.title)}</div><div class="text-gray-600">กำหนดส่ง ${a.dueDate ? formatThaiDate(a.dueDate) : '-'}</div></div>
+                                <div class="font-bold ${missing.length ? 'text-amber-800' : 'text-emerald-800'}">ส่งแล้ว ${sent.length}/${all.length} คน${missing.length ? ` • ยังไม่ส่ง ${missing.length}` : ' • ครบทุกคน ✓'}</div>
+                            </div>
+                            <div class="h-2.5 rounded-full bg-cream-100 overflow-hidden"><div class="h-full bg-emerald-600" style="width:${pct}%"></div></div>
+                            ${missing.length ? `<button type="button" onclick="sanghaHwOpen='${open ? '' : escapeHTML(a.id)}'; renderApp();" class="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-bold">${open ? 'ซ่อนรายชื่อ' : 'ดูรายชื่อที่ยังไม่ส่ง'}</button>` : ''}
+                            ${open ? `<div class="flex flex-wrap gap-1.5">${missing.map(st => `<span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-950">${escapeHTML(st.code)} ${escapeHTML(st.nickname || st.name)}</span>`).join('')}</div>` : ''}
+                        </div>`;
+                    }).join('')}
+                </div>
+                <div class="p-4 rounded-xl bg-cream-50 border border-cream-200">
+                    <div class="font-bold text-sm text-earth-800 mb-2">สรุปวิชา ${escapeHTML(sanghaSubject)}: ${missingAll.length ? `ยังส่งไม่ครบ ${missingAll.length} คน` : 'ทุกคนส่งครบแล้ว ✓'}</div>
+                    ${missingAll.length ? `<div class="flex flex-wrap gap-1.5">${missingAll.map(x => `<span class="px-2.5 py-1 rounded-full bg-white border border-amber-200">${escapeHTML(x.st.code)} ${escapeHTML(x.st.nickname || x.st.name)} • ขาด ${x.n} ชิ้น</span>`).join('')}</div>` : ''}
+                </div>`}
+                <p class="text-gray-500">สังฆมิตตาเห็นเฉพาะว่าใครส่งแล้ว ไม่เห็นเนื้อหางานและผลการประเมิน</p>
+            </div>`;
+        }
+
+        function renderSanghaAssignments() {
+            const asgs = sortAssignments((appData.assignments || []).filter(a => a.subject === sanghaSubject));
+            const subjSessions = sessionsOfSubject(sanghaSubject);
+            const defSes = defaultAsgSessionId(sanghaSubject);
+            const defSesObj = subjSessions.find(s => s.id === defSes);
+            const defDue = defSesObj ? nextSessionDateAfter(sanghaSubject, defSesObj.date) : '';
+            const inp = 'w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-white';
+            return `
+            <div class="space-y-4">
+                ${sanghaSubjectPicker()}
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                    <form onsubmit="sanghaSaveAssignment(event, '')" class="lg:col-span-5 p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3 self-start">
+                        <div class="font-bold text-sm text-earth-800">เพิ่มการบ้าน • ${escapeHTML(sanghaSubject)}</div>
+                        <div><label class="block font-semibold mb-1">คาบที่สั่ง</label>
+                            <select id="sa-session-" class="${inp}">${subjSessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === defSes ? 'selected' : ''}>${formatThaiDate(s.date)} • ${escapeHTML(s.title || '')}</option>`).join('') || '<option value="">ไม่มีคาบของวิชานี้</option>'}</select></div>
+                        <div><label class="block font-semibold mb-1">ชื่อการบ้าน</label><input id="sa-title-" type="text" required class="${inp}" placeholder="เช่น สรุปหลักสติปัฏฐาน 4"></div>
+                        <div><label class="block font-semibold mb-1">รายละเอียด / คำสั่ง</label><textarea id="sa-detail-" rows="3" class="${inp}"></textarea></div>
+                        <div><label class="block font-semibold mb-1">กำหนดส่ง</label><input id="sa-due-" type="date" value="${escapeHTML(defDue)}" class="${inp}"></div>
+                        <button type="submit" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold">+ เพิ่มการบ้าน</button>
+                    </form>
+                    <div class="lg:col-span-7 space-y-2">
+                        <div class="font-bold text-sm text-earth-800">การบ้านวิชา ${escapeHTML(sanghaSubject)} (${asgs.length} ชิ้น)</div>
+                        ${asgs.length === 0 ? '<div class="p-6 text-center text-gray-500 rounded-xl border border-dashed border-cream-200">ยังไม่มีการบ้านในวิชานี้</div>' : asgs.map(a => `
+                            <div class="p-3.5 rounded-xl border border-cream-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div class="min-w-0"><div class="font-bold text-earth-800 break-words">${escapeHTML(a.title)}</div>
+                                    <div class="text-gray-600">${a.assignedDate ? `${assignedLabel(a)} • ` : ''}กำหนดส่ง ${a.dueDate ? formatThaiDate(a.dueDate) : '-'} • โดย ${escapeHTML(a.createdBy || '-')}${a.editedBy ? ` • แก้ไขล่าสุดโดย ${escapeHTML(a.editedBy)}` : ''}</div>
+                                    ${a.detail ? `<div class="text-gray-700 mt-1 break-words">${escapeHTML(a.detail)}</div>` : ''}</div>
+                                <button type="button" onclick="sanghaEditAssignment('${escapeHTML(a.id)}')" class="px-3.5 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 font-bold shrink-0">แก้ไข</button>
+                            </div>`).join('')}
+                    </div>
+                </div>
+                <p class="text-gray-500">สังฆมิตตาเพิ่มและแก้ไขการบ้านได้ทุกรายวิชา การลบและการประเมินผลทำโดยอาจารย์ผู้สอน</p>
+            </div>`;
+        }
+
+        window.sanghaEditAssignment = function(id) {
+            const a = (appData.assignments || []).find(x => x.id === id);
+            if (!a || !isSanghaUser()) return;
+            const inp = 'w-full px-3 py-2.5 rounded-xl border border-cream-200 bg-white';
+            const subjSessions = sessionsOfSubject(a.subject);
+            openModal(`แก้ไขการบ้าน • ${a.subject}`, `
+            <form onsubmit="sanghaSaveAssignment(event, '${escapeHTML(a.id)}')" class="space-y-3 text-xs">
+                <div><label class="block font-semibold mb-1">คาบที่สั่ง</label>
+                    <select id="sa-session-${escapeHTML(a.id)}" class="${inp}">${subjSessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === a.sessionId ? 'selected' : ''}>${formatThaiDate(s.date)} • ${escapeHTML(s.title || '')}</option>`).join('')}</select></div>
+                <div><label class="block font-semibold mb-1">ชื่อการบ้าน</label><input id="sa-title-${escapeHTML(a.id)}" type="text" required value="${escapeHTML(a.title || '')}" class="${inp}"></div>
+                <div><label class="block font-semibold mb-1">รายละเอียด / คำสั่ง</label><textarea id="sa-detail-${escapeHTML(a.id)}" rows="4" class="${inp}">${escapeHTML(a.detail || '')}</textarea></div>
+                <div><label class="block font-semibold mb-1">กำหนดส่ง</label><input id="sa-due-${escapeHTML(a.id)}" type="date" value="${escapeHTML(a.dueDate || '')}" class="${inp}"></div>
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold">บันทึกการแก้ไข</button>
+            </form>`);
+        };
+
+        window.sanghaSaveAssignment = function(event, id) {
+            event.preventDefault();
+            if (!isSanghaUser()) return;
+            const v = k => (document.getElementById(`sa-${k}-${id}`)?.value || '').trim();
+            const old = id ? (appData.assignments || []).find(x => x.id === id) : null;
+            const subject = old ? old.subject : sanghaSubject;
+            const ses = (appData.sessions || []).find(s => s.id === v('session'));
+            if (!v('title')) { showToast('กรุณาใส่ชื่อการบ้าน', 'error'); return; }
+            if (!ses) { showToast('กรุณาเลือกคาบที่สั่งการบ้าน', 'error'); return; }
+            const fields = { subject, sessionId: ses.id, assignedDate: ses.date, title: v('title'), detail: v('detail'), dueDate: v('due') };
+            if (!Array.isArray(appData.assignments)) appData.assignments = [];
+            if (old) {
+                appData.assignments = appData.assignments.map(x => x.id === id ? Object.assign({}, x, fields, { editedBy: `${currentSession.displayName} (สังฆมิตตา)` }) : x);
+                closeModal();
+            } else {
+                appData.assignments.push(Object.assign({ id: `ASG-${Date.now()}`, maxScore: RUBRIC_MAX, createdBy: `${currentSession.displayName} (สังฆมิตตา)`, createdAt: new Date().toISOString() }, fields));
+            }
+            saveAppData(appData);
+            showToast(old ? 'บันทึกการแก้ไขการบ้านแล้ว' : `เพิ่มการบ้าน "${fields.title}" (${subject}) แล้ว`);
+            renderApp();
+        };
+
         function renderTeachingTab() {
             const pendTotal = (appData.students || []).reduce((a, s) => a + practicePendingItems(s.id).items.length, 0);
             const subTabs = [
@@ -4241,6 +4658,13 @@
                 const hwPend = studentPendingHomework(currentSession.userId).length;
                 navItems.splice(2, 0, { id: 'homework', label: `6. การบ้านและคะแนน${hwPend ? ` 🔔 ${hwPend}` : ''}`, activeCls: 'bg-amber-700 text-white shadow-sm', idleCls: 'bg-amber-50 text-amber-950 border border-amber-200 hover:bg-amber-100' });
             }
+
+            // หน้าที่สังฆมิตตา (เอกสาร 11/12/2569): เฉพาะนักศึกษาที่ Admin ติ๊กหน้าที่สังฆมิตตา
+            if (role === 'student' && currentSession.sangha) {
+                navItems.splice(1, 0, { id: 'sangha', label: '0. 🌟 หน้าที่สังฆมิตตา', activeCls: 'bg-amber-600 text-white shadow-sm', idleCls: 'bg-amber-100 text-amber-950 border border-amber-300 hover:bg-amber-200' });
+            }
+            // คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569): ทุกบทบาท ต่อจากภาพรวม
+            navItems.splice(1, 0, { id: 'materials', label: '0. เอกสารประกอบการสอน', activeCls: 'bg-indigo-700 text-white shadow-sm', idleCls: 'bg-indigo-50 text-indigo-950 border border-indigo-200 hover:bg-indigo-100' });
 
             // อาจารย์: ย้าย "งานสอน" ขึ้นเป็นเมนูที่ 1 แล้วเลื่อนเมนูอื่นตามลำดับ (เอกสารแก้ไข 10.12.69)
             if (role === 'teacher') {
@@ -4791,6 +5215,10 @@
                 tabContent = renderTeachingTab();
             } else if (currentTab === 'homework' && role === 'student') {
                 tabContent = renderHomeworkTab();
+            } else if (currentTab === 'materials') {
+                tabContent = renderMaterialsTab();
+            } else if (currentTab === 'sangha' && role === 'student' && currentSession.sangha) {
+                tabContent = renderSanghaTab();
             } else if (currentTab === 'admin_panel' && role === 'admin') {
                 tabContent = `
                 <div class="space-y-5">
