@@ -3026,6 +3026,64 @@
             };
         }
 
+        // ---------- ผลประเมินรายวิชา 3 ระดับ (เก็บใน reviews kind 'final' · ระบบเสนอจาก % คะแนนรวม อาจารย์ปรับได้) ----------
+        const FINAL_SUGGEST_RULE = 'ระบบเสนอจากคะแนนรวม: ≥ 80% = ระดับ 3 • 60–79% = ระดับ 2 • ต่ำกว่า 60% = ระดับ 1';
+        function finalSuggest(s) {
+            if (!s || !s.totalMax) return '';
+            const pct = s.total * 100 / s.totalMax;
+            return pct >= 80 ? '3' : pct >= 60 ? '2' : '1';
+        }
+        function finalEval(sid, subj) { return (appData.reviews || {})[reviewKey(sid, subj, 'final')] || null; }
+        function finalRecord(sid, score, comment) {
+            return { studentId: sid, subject: teachSubject, kind: 'final', score, maxScore: RUBRIC_MAX, comment,
+                suggested: finalSuggest(subjectSummary(sid, teachSubject)), by: currentSession.displayName, at: new Date().toISOString() };
+        }
+        function canFinalEval() { return canGrade() && canManageSubject(teachSubject); }
+
+        window.saveFinalEval = function(sid, idx) {
+            if (!canFinalEval()) { showToast('ไม่ใช่รายวิชาที่ท่านรับผิดชอบ', 'error'); return; }
+            const score = (document.getElementById(`fin-level-${idx}`)?.value || '').trim();
+            const comment = (document.getElementById(`fin-note-${idx}`)?.value || '').trim();
+            if (!score) { showToast('กรุณาเลือกระดับ', 'error'); return; }
+            appData.reviews[reviewKey(sid, teachSubject, 'final')] = finalRecord(sid, score, comment);
+            saveAppData(appData);
+            showToast(`บันทึกผลประเมินรายวิชา ${teachSubject} แล้ว`);
+            renderApp();
+        };
+        window.clearFinalEval = function(sid) {
+            if (!canFinalEval()) return;
+            delete (appData.reviews || {})[reviewKey(sid, teachSubject, 'final')];
+            saveAppData(appData);
+            showToast('ล้างผลประเมินแล้ว');
+            renderApp();
+        };
+        window.applyFinalSuggestAll = function() {
+            if (!canFinalEval()) return;
+            let n = 0;
+            (appData.students || []).forEach((st, i) => {
+                const sel = document.getElementById(`fin-level-${i}`);
+                if (sel && !sel.value) { const v = finalSuggest(subjectSummary(st.id, teachSubject)); if (v) { sel.value = v; n++; } }
+            });
+            showToast(n ? `เติมระดับที่ระบบเสนอให้ ${n} คน — ตรวจแล้วกด "บันทึกทั้งหมด"` : 'ไม่มีช่องว่างที่ต้องเติม');
+        };
+        window.saveFinalEvalAll = function() {
+            if (!canFinalEval()) { showToast('ไม่ใช่รายวิชาที่ท่านรับผิดชอบ', 'error'); return; }
+            let n = 0;
+            (appData.students || []).forEach((st, i) => {
+                const score = (document.getElementById(`fin-level-${i}`)?.value || '').trim();
+                const comment = (document.getElementById(`fin-note-${i}`)?.value || '').trim();
+                if (!score) return;
+                const old = finalEval(st.id, teachSubject);
+                if (old && String(old.score) === score && (old.comment || '') === comment) return;
+                appData.reviews[reviewKey(st.id, teachSubject, 'final')] = finalRecord(st.id, score, comment);
+                n++;
+            });
+            if (!n) { showToast('ไม่มีรายการที่เปลี่ยนแปลง'); return; }
+            saveAppData(appData);
+            showToast(`บันทึกผลประเมินรายวิชา ${n} คนแล้ว`);
+            renderApp();
+        };
+
         // ---------- การทำงานของอาจารย์ ----------
         function canEditSessionId(sesId) {
             const ses = (appData.sessions || []).find(s => s.id === sesId);
@@ -3195,10 +3253,12 @@
         };
 
         window.downloadGradebookCsv = function() {
-            const rows = [['รหัส', 'ชื่อ-นามสกุล', 'วิชา', 'เข้าเรียน', 'จำนวนครั้ง', 'ร้อยละ', 'การบ้าน (คะแนน)', 'การบ้าน (เต็ม)', 'ส่งการบ้าน', 'ปฏิบัติธรรม (คะแนน)', 'ปฏิบัติธรรม (เต็ม)', 'การปรึกษา (คะแนน)', 'การปรึกษา (เต็ม)', 'รวม', 'เต็ม']];
+            const rows = [['รหัส', 'ชื่อ-นามสกุล', 'วิชา', 'เข้าเรียน', 'จำนวนครั้ง', 'ร้อยละ', 'การบ้าน (คะแนน)', 'การบ้าน (เต็ม)', 'ส่งการบ้าน', 'ปฏิบัติธรรม (คะแนน)', 'ปฏิบัติธรรม (เต็ม)', 'การปรึกษา (คะแนน)', 'การปรึกษา (เต็ม)', 'รวม', 'เต็ม', 'ระดับที่ระบบเสนอ', 'ผลประเมิน (ระดับ)', 'ผลประเมิน', 'ความเห็นสรุป', 'ประเมินโดย']];
             (appData.students || []).forEach(st => {
                 const s = subjectSummary(st.id, teachSubject);
-                rows.push([st.code, st.name, teachSubject, s.present, s.sessions, s.attPct, s.hwScore, s.hwMax, `${s.hwSubmitted}/${s.asgCount}`, s.pScore, s.pMax, s.cScore, s.cMax, s.total, s.totalMax]);
+                const fe = finalEval(st.id, teachSubject), rb = fe ? rubricOf(fe.score) : null;
+                rows.push([st.code, st.name, teachSubject, s.present, s.sessions, s.attPct, s.hwScore, s.hwMax, `${s.hwSubmitted}/${s.asgCount}`, s.pScore, s.pMax, s.cScore, s.cMax, s.total, s.totalMax,
+                    finalSuggest(s), fe ? fe.score : '', rb ? rb.name : '', fe?.comment || '', fe?.by || '']);
             });
             const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
             const a = document.createElement('a');
@@ -3718,6 +3778,8 @@
 
         function renderTeachGrades() {
             const students = appData.students || [];
+            const canEval = canFinalEval();
+            const evalCount = students.filter(st => finalEval(st.id, teachSubject)).length;
             return `
             <div class="space-y-4">
                 <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -3725,15 +3787,40 @@
                     <button type="button" onclick="downloadGradebookCsv()" class="px-4 py-2.5 rounded-xl bg-earth-800 hover:bg-earth-700 text-white font-bold shrink-0">📥 ดาวน์โหลด CSV (${escapeHTML(teachSubject)})</button>
                 </div>
                 <p class="text-gray-600">เข้าเรียนนับ "มา" และ "สาย" ที่อาจารย์บันทึก (ถ้าอาจารย์ยังไม่บันทึก ใช้การเช็กชื่อเข้าเรียนของนักศึกษา) • คะแนนรวม = การบ้าน + บันทึกปฏิบัติธรรม + บันทึกการปรึกษาในวิชานี้</p>
+                <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+                    <div class="text-gray-700"><b class="text-earth-800">ผลประเมินรายวิชา 3 ระดับ</b> • ประเมินแล้ว ${evalCount}/${students.length} คน<br>${FINAL_SUGGEST_RULE} • อาจารย์ปรับระดับได้ • นักศึกษาเห็นผลและความเห็นในหน้า "การบ้านและคะแนน"</div>
+                    ${canEval ? `<div class="flex flex-wrap gap-2 shrink-0">
+                        <button type="button" onclick="applyFinalSuggestAll()" class="px-3 py-2 rounded-xl bg-white border border-cream-200 hover:bg-cream-100 font-bold">เติมระดับที่ระบบเสนอในช่องว่าง</button>
+                        <button type="button" onclick="saveFinalEvalAll()" class="px-3 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">💾 บันทึกทั้งหมด</button>
+                    </div>` : '<div class="text-gray-500 shrink-0">ดูได้อย่างเดียว (ไม่ใช่รายวิชาที่ท่านรับผิดชอบ)</div>'}
+                </div>
+                ${renderRubricGuide(false)}
                 <div class="overflow-x-auto border border-cream-200 rounded-2xl">
-                    <table class="w-full text-left border-collapse min-w-[860px]">
+                    <table class="w-full text-left border-collapse min-w-[1180px]">
                         <thead><tr class="bg-sage-100 text-earth-800 border-b border-cream-200">
-                            <th class="p-3">นักศึกษา</th><th class="p-3">เข้าเรียน</th><th class="p-3">การบ้าน</th><th class="p-3">ปฏิบัติธรรม</th><th class="p-3">การปรึกษา</th><th class="p-3">รวม</th>
+                            <th class="p-3">นักศึกษา</th><th class="p-3">เข้าเรียน</th><th class="p-3">การบ้าน</th><th class="p-3">ปฏิบัติธรรม</th><th class="p-3">การปรึกษา</th><th class="p-3">รวม</th><th class="p-3 bg-amber-100/70">ผลประเมิน 3 ระดับ</th>
                         </tr></thead>
                         <tbody class="divide-y divide-cream-200">
-                            ${students.map(st => {
+                            ${students.map((st, i) => {
                                 const s = subjectSummary(st.id, teachSubject);
                                 const attCls = s.attPct >= 80 ? 'text-emerald-800' : 'text-red-700';
+                                const fe = finalEval(st.id, teachSubject);
+                                const sug = finalSuggest(s);
+                                const sugTxt = sug ? `ระบบเสนอ: ระดับ ${sug}${s.totalMax ? ` (${Math.round(s.total * 100 / s.totalMax)}%)` : ''}` : 'ยังไม่มีคะแนนให้คำนวณ';
+                                const evalCell = canEval ? `
+                                    <div class="space-y-1.5">
+                                        ${rubricSelect(`fin-level-${i}`, fe ? fe.score : '', 'w-64')}
+                                        <input id="fin-note-${i}" type="text" value="${escapeHTML(fe?.comment || '')}" placeholder="ความเห็นสรุป (นักศึกษาเห็น)" class="w-64 px-2.5 py-1.5 rounded-lg border border-cream-200">
+                                        <div class="flex items-center gap-2">
+                                            <button type="button" onclick="saveFinalEval('${escapeHTML(st.id)}', ${i})" class="px-3 py-1.5 rounded-lg ${fe ? 'bg-emerald-100 text-emerald-900' : 'bg-sage-600 text-white'} font-bold">${fe ? 'แก้ไข' : 'บันทึก'}</button>
+                                            ${fe ? `<button type="button" onclick="clearFinalEval('${escapeHTML(st.id)}')" class="px-2 py-1.5 rounded-lg bg-white border border-cream-200 text-gray-600">ล้าง</button>` : ''}
+                                            <span class="text-[11px] text-gray-500">${sugTxt}</span>
+                                        </div>
+                                        ${fe ? `<div class="text-[11px] text-gray-500">โดย ${escapeHTML(fe.by || '-')}${fe.at ? ` • ${new Date(fe.at).toLocaleDateString('th-TH')}` : ''}</div>` : ''}
+                                    </div>` : `
+                                    <div class="space-y-1">${fe ? scorePill(fe.score, RUBRIC_MAX) : '<span class="text-gray-400">ยังไม่ประเมิน</span>'}
+                                        ${fe?.comment ? `<div class="text-gray-700">${escapeHTML(fe.comment)}</div>` : ''}
+                                        <div class="text-[11px] text-gray-500">${sugTxt}</div></div>`;
                                 return `
                                 <tr class="hover:bg-cream-50/70">
                                     <td class="p-3 font-semibold text-earth-800">${escapeHTML(st.code)} • ${escapeHTML(st.name)}</td>
@@ -3742,6 +3829,7 @@
                                     <td class="p-3">${s.practice ? `<b>${s.pScore}</b> / ${s.pMax}` : '<span class="text-gray-400">-</span>'}</td>
                                     <td class="p-3">${s.cCount ? `<b>${s.cScore}</b> / ${s.cMax} <span class="text-gray-500">(${s.cCount} ฉบับ)</span>` : '<span class="text-gray-400">-</span>'}</td>
                                     <td class="p-3 font-bold text-sage-800">${s.totalMax ? `${s.total} / ${s.totalMax}` : '-'}</td>
+                                    <td class="p-3 bg-amber-50/40 align-top">${evalCell}</td>
                                 </tr>`;
                             }).join('')}
                         </tbody>
@@ -4224,6 +4312,7 @@
                     const asgs = sortAssignments((appData.assignments || []).filter(a => a.subject === subj.code));
                     const sum = subjectSummary(uid, subj.code);
                     const practice = sum.practice;
+                    const fin = finalEval(uid, subj.code);
                     const gradedLogs = (appData.logs || []).filter(l => l.studentId === uid && l.subject === subj.code && (hasScore(l.score) || l.instructorFeedback));
                     return `
                     <div class="bg-white p-5 rounded-2xl border border-cream-200 space-y-3">
@@ -4232,6 +4321,7 @@
                             <div class="flex flex-wrap gap-2">
                                 <span class="px-3 py-1 rounded-full ${sum.attPct >= 80 ? 'bg-emerald-50 text-emerald-900' : 'bg-red-50 text-red-800'} font-bold">เข้าเรียน ${sum.present}/${sum.sessions} (${sum.attPct}%)</span>
                                 ${sum.totalMax ? `<span class="px-3 py-1 rounded-full bg-sage-50 text-sage-900 font-bold">คะแนนรวม ${sum.total}/${sum.totalMax}</span>` : ''}
+                                ${fin ? `<span class="px-3 py-1 rounded-full bg-white border border-amber-300 font-bold text-earth-800">ผลประเมินรายวิชา ${scorePill(fin.score, RUBRIC_MAX)}</span>` : ''}
                             </div>
                         </div>
                         ${asgs.length === 0 ? '<div class="text-gray-500">ยังไม่มีการบ้านในวิชานี้</div>' : asgs.map((a, ai) => {
@@ -4265,6 +4355,7 @@
                                 </div>` : ''}
                             </form>`;
                         }).join('')}
+                        ${fin ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-1"><div><b>ผลประเมินรายวิชา (3 ระดับ):</b> ${scorePill(fin.score, RUBRIC_MAX)}</div>${rubricOf(fin.score) ? `<div class="text-gray-700">${escapeHTML(rubricOf(fin.score).desc)}</div>` : ''}${fin.comment ? `<div><b>ความเห็นจากอาจารย์${fin.by ? ` (${escapeHTML(fin.by)})` : ''}:</b> ${escapeHTML(fin.comment)}</div>` : ''}</div>` : ''}
                         ${practice ? `<div class="p-3 rounded-xl bg-teal-50 border border-teal-200"><b>ผลประเมินบันทึกปฏิบัติธรรม:</b> ${scorePill(practice.score, practice.maxScore)} ${practice.comment ? `<div class="mt-1 text-gray-800">${escapeHTML(practice.comment)}</div>` : ''}<div class="text-[11px] text-gray-500 mt-1">โดย ${escapeHTML(practice.by || '')}</div></div>` : ''}
                         ${gradedLogs.length ? `<div class="space-y-1.5"><div class="font-bold text-earth-800">บันทึกการให้การปรึกษาที่อาจารย์ตรวจแล้ว</div>${gradedLogs.map(l => `<div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200">${l.date ? formatThaiDate(l.date) : 'ไม่ระบุวันที่'} • ${escapeHTML((l.conversationWith || '').slice(0, 60))} ${scorePill(l.score, l.maxScore || 10)}${l.instructorFeedback ? `<div class="mt-1">${escapeHTML(l.instructorFeedback)}</div>` : ''}</div>`).join('')}</div>` : ''}
                     </div>`;
