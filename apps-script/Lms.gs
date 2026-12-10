@@ -35,7 +35,25 @@ const LMS_COLL = {
     sheetEditable: ['score', 'feedback'] },
   reviews: { sheet: 'LMS คะแนนอาจารย์', cols: ['studentId', 'subject', 'kind', 'score', 'maxScore', 'comment', 'by'],
     sheetEditable: ['score', 'maxScore', 'comment'] },
+  // คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569) — ไฟล์เก็บใน Google Drive โฟลเดอร์ "LMS เอกสารประกอบการสอน" · แท็บนี้เก็บรายการและลิงก์
+  materials: { sheet: 'LMS เอกสารประกอบการสอน', cols: ['subject', 'session', 'title', 'kind', 'url', 'fileName', 'addedBy', 'addedAt'],
+    sheetEditable: ['session', 'title', 'url'] },
 };
+
+/** คลังเอกสาร: บทบาทที่เพิ่ม/ลบเอกสารได้ (อาจารย์เฉพาะรายวิชาของตน · Admin ทุกหมวด) — เพิ่ม 'ta' ได้ถ้าต้องการ */
+const LMS_MATERIAL_ROLES = ['teacher', 'admin'];
+const LMS_MATERIAL_SUBJECTS = ['จว 001', 'จว 002', 'จว 003', 'จว 004', 'ทั่วไป'];
+const LMS_MATERIAL_MAX_BYTES = 15 * 1024 * 1024;
+const LMS_MATERIAL_FOLDER_NAME = 'LMS เอกสารประกอบการสอน ป.จว. รุ่นที่ 1';
+
+/**
+ * นักศึกษาที่ทำหน้าที่สังฆมิตตา (เอกสาร 11/12/2569) — Admin ติ๊ก "ทำหน้าที่สังฆมิตตา" ในทะเบียนนักศึกษา
+ * ทำได้เพิ่มจากนักศึกษาทั่วไป: เช็กชื่อเข้า-ออกแทนเพื่อน · ดูว่าใครส่งการบ้านแล้ว (ไม่เห็นเนื้อหางานและคะแนน)
+ * · เพิ่ม/แก้ไขการบ้านทุกรายวิชา (ลบและให้คะแนนไม่ได้) · เพิ่ม/แก้ไขคลังเอกสาร (ลบได้เฉพาะที่ตนเพิ่ม)
+ */
+const LMS_DUTY_SANGHAMITTA = 'สังฆมิตตา';
+function lmsIsSanghaRec_(st) { return !!(st && Array.isArray(st.duties) && st.duties.indexOf(LMS_DUTY_SANGHAMITTA) >= 0); }
+function lmsIsSangha_(s) { return !!(s && s.role === 'student' && s.sangha); }
 
 /** บทบาทที่ให้คะแนน/สั่งการบ้าน และบทบาทที่เช็กชื่อนักศึกษาได้ (เพิ่ม 'ta' ได้ถ้าต้องการ) */
 const LMS_GRADER_ROLES = ['teacher', 'admin'];
@@ -222,13 +240,15 @@ function lmsHandle_(body) {
       return { ok: true };
     case 'lmsClearTrial': return withLock_(() => lmsClear_(user, body.adminPassword, false));
     case 'lmsReset': return withLock_(() => lmsClear_(user, body.adminPassword, true));
+    case 'lmsUploadMaterial': return lmsUploadMaterial_(user, body);
+    case 'lmsSanghaAttendance': return withLock_(() => lmsSanghaAttendance_(user, body));
     default: throw new Error('ไม่รู้จัก action: ' + body.action);
   }
 }
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-05';
+const LMS_VERSION = '2026-12-11';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -260,7 +280,7 @@ function lmsLogin_(body) {
     const st = lmsValues_(lmsRead_('students').map).find(s => String(s.code).toLowerCase() === lc || String(s.seq).toLowerCase() === lc);
     if (!st) throw fail('ไม่พบรหัสนักศึกษาในระบบ กรุณาตรวจสอบอีกครั้ง');
     if (String(st.pin || '1234') !== pin) throw fail('รหัสผ่านไม่ถูกต้อง');
-    session = { role: 'student', userId: st.id, username: st.code, displayName: st.name, subtitle: 'รหัส ' + st.code + ' • ' + st.type };
+    session = { role: 'student', userId: st.id, username: st.code, displayName: st.name, subtitle: 'รหัส ' + st.code + ' • ' + st.type, sangha: lmsIsSanghaRec_(st) };
     mustChangePin = String(st.pin || '1234') === '1234' || !!st.mustChange;
   } else if (role === 'teacher' || role === 'ta' || role === 'admin') {
     const lc = lmsArabic_(code).toLowerCase();
@@ -296,12 +316,14 @@ function lmsAuth_(token) {
   const acc = lmsRead_(coll).map[s.userId];
   if (!acc) throw fail('บัญชีของคุณถูกยกเลิกแล้ว');
   if (s.role === 'teacher') s.subjects = lmsTeacherSubjects_(acc); // อ่านใหม่ทุกครั้ง เผื่อแก้รหัสตอนในชีต
+  if (s.role === 'student') s.sangha = lmsIsSanghaRec_(acc); // หน้าที่สังฆมิตตา — Admin เปลี่ยนได้ทุกเมื่อ
   return s;
 }
 
 function lmsPublicSession_(s) {
   const o = { role: s.role, userId: s.userId, username: s.username, displayName: s.displayName, subtitle: s.subtitle };
   if (s.role === 'teacher') o.subjects = s.subjects || [];
+  if (s.role === 'student') o.sangha = !!s.sangha;
   return o;
 }
 
@@ -351,6 +373,11 @@ function lmsData_(s) {
         String(a.subject || '').localeCompare(String(b.subject || '')) || String(a.dueDate || '').localeCompare(String(b.dueDate || ''))),
       submissions: isStaff ? lmsRead_('submissions').map : filterKeys(lmsRead_('submissions').map, k => lmsSubStudent_(k) === uid),
       reviews: isStaff ? lmsRead_('reviews').map : filterKeys(lmsRead_('reviews').map, k => k.indexOf(uid + '_') === 0),
+      // สังฆมิตตา: รายชื่อเพื่อน เวลาเข้า-ออก และสถานะการส่งการบ้าน (ไม่มีข้อมูลใบสมัคร เนื้อหางาน หรือคะแนน)
+      sangha: lmsIsSangha_(s) ? lmsSanghaData_(students, att) : null,
+      // คลังเอกสาร: ทุกบทบาทเห็นทุกรายการ (ไม่ส่ง fileId ให้หน้าเว็บ)
+      materials: lmsValues_(lmsRead_('materials').map).map(m => omit(m, 'fileId'))
+        .sort((a, b) => String(a.subject || '').localeCompare(String(b.subject || '')) || String(b.addedAt || '').localeCompare(String(a.addedAt || ''))),
     }
   };
 }
@@ -571,6 +598,20 @@ function lmsSave_(s, changes) {
           }
 
           case 'assignments': {
+            if (lmsIsSangha_(s)) {
+              // สังฆมิตตา: เพิ่ม/แก้ไขการบ้านได้ทุกรายวิชา · ลบไม่ได้ · เกณฑ์คะแนนคงตามเดิม
+              if (isDel) return skip(clientColl, key, 'สังฆมิตตาลบการบ้านไม่ได้');
+              const old = cur('assignments')[key];
+              if (SUBJECTS_LMS_.indexOf(String(val.subject || '')) < 0) return skip(clientColl, key, 'รายวิชาไม่ถูกต้อง');
+              const str = v => String(v == null ? '' : v).slice(0, 4000);
+              return put('assignments', key, Object.assign({}, old || {}, {
+                id: key, subject: String(val.subject), sessionId: str(val.sessionId), assignedDate: str(val.assignedDate),
+                title: str(val.title).slice(0, 200), detail: str(val.detail), dueDate: str(val.dueDate),
+                maxScore: old ? old.maxScore : String(Number(val.maxScore) || 3),
+                createdBy: old ? old.createdBy : s.displayName + ' (สังฆมิตตา)',
+                createdAt: old ? old.createdAt : new Date().toISOString(),
+                editedBy: s.displayName + ' (สังฆมิตตา)', editedAt: new Date().toISOString() }));
+            }
             if (LMS_GRADER_ROLES.indexOf(s.role) < 0) return skip(clientColl, key);
             const old = cur('assignments')[key] || {};
             if (cur('assignments')[key] && !lmsCanSubject_(s, old.subject)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
@@ -658,6 +699,27 @@ function lmsSave_(s, changes) {
             return skip(clientColl, key);
           }
 
+          case 'materials': {
+            if (LMS_MATERIAL_ROLES.indexOf(s.role) < 0 && !lmsIsSangha_(s)) return skip(clientColl, key);
+            const old = cur('materials')[key];
+            if (old && !lmsCanMaterial_(s, old.subject)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
+            if (isDel && lmsIsSangha_(s) && (!old || old.addedById !== uid)) return skip(clientColl, key, 'สังฆมิตตาลบได้เฉพาะเอกสารที่ตนเพิ่ม');
+            if (isDel) {
+              if (old && old.fileId) { try { DriveApp.getFileById(old.fileId).setTrashed(true); } catch (e) { /* ไฟล์ถูกลบไปแล้ว */ } }
+              return put('materials', key, null);
+            }
+            if (!lmsCanMaterial_(s, val.subject)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
+            if (old && old.kind === 'file') {
+              // ไฟล์ที่อัปโหลดแล้ว: แก้ได้เฉพาะชื่อ คาบ และคำอธิบาย (ไฟล์และลิงก์คงเดิม)
+              return put('materials', key, Object.assign({}, old, lmsMaterialText_(val), { subject: String(val.subject) }));
+            }
+            const url = lmsHttpsUrl_(val.url);
+            if (!url) return skip(clientColl, key, 'ลิงก์ต้องขึ้นต้นด้วย https://');
+            return put('materials', key, Object.assign({ id: key, kind: 'link', url: url, subject: String(val.subject),
+              addedBy: (old && old.addedBy) || s.displayName, addedById: (old && old.addedById) || uid,
+              addedAt: (old && old.addedAt) || new Date().toISOString() }, lmsMaterialText_(val)));
+          }
+
           default:
             return skip(clientColl, key, 'unknown');
         }
@@ -688,6 +750,123 @@ function lmsChangePassword_(s, oldPass, newPass) {
     lmsWriteMany_('staff', { [s.userId]: upd }, s.username);
   }
   return Object.assign({ ok: true }, lmsData_(s));
+}
+
+/* ═════════════════════════ คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569) ═════════════════════════ */
+
+/**
+ * ★ รันครั้งเดียวหลังวางโค้ดนี้: ให้ Google ขอสิทธิ์ "ดู แก้ไข สร้าง และลบไฟล์ Google ไดรฟ์" (ใช้เก็บไฟล์ที่อาจารย์อัปโหลด)
+ * สร้างโฟลเดอร์ "LMS เอกสารประกอบการสอน ป.จว. รุ่นที่ 1" ในไดรฟ์ของเจ้าของ Apps Script และแสดงลิงก์ใน Execution log
+ */
+function lmsAuthorizeDrive() {
+  const folder = lmsMaterialsFolder_();
+  Logger.log('อนุญาต Google Drive แล้ว · โฟลเดอร์คลังเอกสาร: ' + folder.getUrl());
+}
+
+function lmsMaterialsFolder_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('LMS_MATERIALS_FOLDER_ID');
+  if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* สร้างใหม่ */ } }
+  const folder = DriveApp.createFolder(LMS_MATERIAL_FOLDER_NAME);
+  props.setProperty('LMS_MATERIALS_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+/** Admin ได้ทุกหมวด · อาจารย์เฉพาะรายวิชาของตน (ไม่รวมหมวด "ทั่วไป") */
+function lmsCanMaterial_(s, subj) {
+  if (LMS_MATERIAL_SUBJECTS.indexOf(String(subj || '')) < 0) return false;
+  if (lmsIsSangha_(s)) return true;
+  if (LMS_MATERIAL_ROLES.indexOf(s.role) < 0) return false;
+  if (s.role === 'admin') return true;
+  if (s.role === 'ta') return subj !== 'ทั่วไป';
+  return lmsCanSubject_(s, subj);
+}
+
+function lmsHttpsUrl_(u) {
+  const t = String(u || '').trim();
+  return /^https:\/\/\S+$/i.test(t) ? t.slice(0, 600) : '';
+}
+
+function lmsMaterialText_(v) {
+  return {
+    title: String((v && v.title) || '').trim().slice(0, 200) || 'เอกสารไม่มีชื่อ',
+    session: String((v && v.session) || '').trim().slice(0, 20),
+    note: String((v && v.note) || '').trim().slice(0, 300),
+  };
+}
+
+/** อัปโหลดไฟล์ (base64) ลงโฟลเดอร์คลังเอกสาร ตั้งค่า "ทุกคนที่มีลิงก์ดูได้" แล้วบันทึกรายการ */
+function lmsUploadMaterial_(s, body) {
+  if (!lmsCanMaterial_(s, body.subject)) throw new Error('บัญชีนี้เพิ่มเอกสารในหมวด ' + (body.subject || '-') + ' ไม่ได้');
+  const data = String(body.dataBase64 || '');
+  if (!data) throw new Error('ไม่พบไฟล์');
+  const bytes = Utilities.base64Decode(data);
+  if (bytes.length > LMS_MATERIAL_MAX_BYTES) throw new Error('ไฟล์ใหญ่เกิน 15 MB กรุณาใช้ลิงก์ Google Drive แทน');
+  const name = String(body.fileName || 'document').replace(/[\\/:*?"<>|]/g, '_').slice(0, 150);
+  let file;
+  try {
+    file = lmsMaterialsFolder_().createFile(Utilities.newBlob(bytes, String(body.mimeType || 'application/octet-stream'), name));
+  } catch (e) {
+    throw new Error('Apps Script ยังไม่ได้รับสิทธิ์ Google Drive — ผู้ดูแลระบบต้องรันฟังก์ชัน lmsAuthorizeDrive ก่อน (' + e.message + ')');
+  }
+  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); }
+  catch (e) { try { file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW); } catch (e2) { /* ใช้สิทธิ์ของโฟลเดอร์ */ } }
+  const id = 'MAT-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
+  const fid = file.getId();
+  const item = Object.assign({ id: id, kind: 'file', subject: String(body.subject), fileId: fid, fileName: name,
+    fileSize: (bytes.length / 1048576).toFixed(1) + ' MB',
+    url: 'https://drive.google.com/file/d/' + fid + '/view',
+    downloadUrl: 'https://drive.google.com/uc?export=download&id=' + fid,
+    addedBy: s.displayName + (lmsIsSangha_(s) ? ' (สังฆมิตตา)' : ''), addedById: s.userId, addedAt: new Date().toISOString() }, lmsMaterialText_(body));
+  withLock_(() => lmsWriteMany_('materials', { [id]: item }, s.username + ' (' + s.role + ')'));
+  const pub = Object.assign({}, item); delete pub.fileId;
+  return { ok: true, item: pub };
+}
+
+/* ═════════════════════════ สังฆมิตตา (เอกสาร 11/12/2569) ═════════════════════════ */
+
+const SUBJECTS_LMS_ = ['จว 001', 'จว 002', 'จว 003', 'จว 004'];
+
+/** ข้อมูลสำหรับหน้าที่สังฆมิตตา: รายชื่อ เวลาเข้า-ออก สถานะการส่งการบ้าน (เฉพาะเวลาที่ส่ง) */
+function lmsSanghaData_(students, att) {
+  const keepAtt = {};
+  Object.keys(att || {}).forEach(k => {
+    const r = att[k] || {};
+    keepAtt[k] = { checkInTime: r.checkInTime || '', checkOutTime: r.checkOutTime || '', teacherStatus: r.teacherStatus || '',
+      proxyCheckInBy: r.proxyCheckInBy || '', proxyCheckOutBy: r.proxyCheckOutBy || '' };
+  });
+  const submitted = {};
+  const subs = lmsRead_('submissions').map;
+  Object.keys(subs).forEach(k => { const x = subs[k] || {}; if (x.text || x.link) submitted[k] = x.submittedAt || 'ส่งแล้ว'; });
+  return {
+    students: students.map(x => ({ id: x.id, code: x.code, seq: x.seq, name: x.name, nickname: x.nickname || '', type: x.type,
+      classGroup: x.classGroup || 0, groupName: x.groupName || '' })),
+    attendance: keepAtt,
+    submitted: submitted,
+  };
+}
+
+/** สังฆมิตตาเช็กชื่อเข้า/ออกแทนเพื่อน (บันทึกชื่อผู้เช็ก) · ล้างได้เฉพาะเวลาที่สังฆมิตตาเช็กไว้ · ไม่แก้สถานะ/comment ของอาจารย์ */
+function lmsSanghaAttendance_(s, body) {
+  if (!lmsIsSangha_(s)) throw new Error('เฉพาะนักศึกษาที่ทำหน้าที่สังฆมิตตา');
+  const sid = String(body.studentId || ''), sesId = String(body.sessionId || '');
+  const field = body.field === 'checkOutTime' ? 'checkOutTime' : 'checkInTime';
+  const byField = field === 'checkInTime' ? 'proxyCheckInBy' : 'proxyCheckOutBy';
+  if (!lmsRead_('students').map[sid]) throw new Error('ไม่พบนักศึกษา');
+  if (!lmsRead_('sessions').map[sesId]) throw new Error('ไม่พบคาบเรียน');
+  const key = sid + '_' + sesId;
+  const old = lmsRead_('attendance').map[key] || {};
+  const next = Object.assign({}, old);
+  const label = s.displayName + ' (สังฆมิตตา)';
+  const value = String(body.value || '').slice(0, 40);
+  if (value) { next[field] = value; next[byField] = label; }
+  else {
+    if (!old[field]) return { ok: true, record: lmsSanghaData_([], { [key]: old }).attendance[key] };
+    if (String(old[byField] || '').indexOf('(สังฆมิตตา)') < 0) throw new Error('ล้างได้เฉพาะเวลาที่สังฆมิตตาเช็กแทนไว้');
+    delete next[field]; delete next[byField];
+  }
+  lmsWriteMany_('attendance', { [key]: next }, s.username + ' (สังฆมิตตา)');
+  return { ok: true, key: key, record: lmsSanghaData_([], { [key]: next }).attendance[key] };
 }
 
 /* ═════════════════════════ อีเมล + ลืมรหัสผ่าน (เอกสารแก้ไข 3/12/2569) ═════════════════════════ */
