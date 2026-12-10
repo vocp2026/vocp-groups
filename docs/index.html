@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#065F46">
-    <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="icon" type="image/png" href="favicon.png?v=1211">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png?v=1211">
     <title>ระบบจัดการเรียนรู้ (LMS) | ป.จว. รุ่นที่ 1</title>
     <!-- โหลด Tailwind CSS สำหรับจัดวางหน้าตา -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -3757,7 +3757,15 @@
         // =========================================================================
         const MATERIALS_SERVER_VERSION = '2026-12-11';
         const MATERIAL_MAX_MB = 15;
-        const MATERIAL_GROUPS = SUBJECTS.concat([{ code: 'ทั่วไป', name: 'เอกสารหลักสูตร คู่มือ และแบบฟอร์ม' }]);
+        // หมวดที่ไม่ใช่รายวิชา (ต้องใช้เซิร์ฟเวอร์ 2026-12-11b ขึ้นไป) · 'ทั่วไป' = หมวดเดิม แสดงเฉพาะเมื่อยังมีเอกสารอยู่
+        const MATERIAL_EXTRA_VERSION = '2026-12-11b';
+        const MATERIAL_EXTRA = [
+            { code: 'เอกสารปฏิบัติธรรม', name: '— คู่มือและเอกสารประกอบการปฏิบัติธรรม' },
+            { code: 'อื่นๆ', name: '— เอกสารหลักสูตร คู่มือ และแบบฟอร์ม' }
+        ];
+        const MATERIAL_EXTRA_CODES = ['เอกสารปฏิบัติธรรม', 'อื่นๆ', 'ทั่วไป'];
+        const MATERIAL_GROUPS_ALL = SUBJECTS.concat(MATERIAL_EXTRA, [{ code: 'ทั่วไป', name: '(หมวดเดิม)', legacy: true }]);
+        let MATERIAL_GROUPS = MATERIAL_GROUPS_ALL;
         let materialFilter = 'all';
         let materialQuery = '';
         let materialMode = 'file';
@@ -3768,10 +3776,11 @@
         function isSanghaUser() { return currentSession?.role === 'student' && !!currentSession.sangha && !!appData.sangha; }
         function canManageMaterial(subj) {
             const r = currentSession?.role;
-            if (r === 'admin' || isSanghaUser()) return MATERIAL_GROUPS.some(g => g.code === subj);
-            return r === 'teacher' && subj !== 'ทั่วไป' && (currentSession.subjects || []).includes(subj);
+            if (MATERIAL_EXTRA_CODES.includes(subj) && subj !== 'ทั่วไป' && !(serverVersion !== null && serverVersion >= MATERIAL_EXTRA_VERSION)) return false;
+            if (r === 'admin' || isSanghaUser()) return MATERIAL_GROUPS_ALL.some(g => g.code === subj && !g.legacy) || subj === 'ทั่วไป';
+            return r === 'teacher' && !MATERIAL_EXTRA_CODES.includes(subj) && (currentSession.subjects || []).includes(subj);
         }
-        function myMaterialGroups() { return MATERIAL_GROUPS.filter(g => canManageMaterial(g.code)); }
+        function myMaterialGroups() { return MATERIAL_GROUPS_ALL.filter(g => !g.legacy && canManageMaterial(g.code)); }
         // สังฆมิตตาลบได้เฉพาะเอกสารที่ตนเพิ่ม (เซิร์ฟเวอร์ตรวจซ้ำ)
         function canDeleteMaterial(m) {
             if (!canManageMaterial(m.subject)) return false;
@@ -3781,6 +3790,7 @@
 
         function renderMaterialsTab() {
             const all = Array.isArray(appData.materials) ? appData.materials : [];
+            MATERIAL_GROUPS = MATERIAL_GROUPS_ALL.filter(g => !g.legacy || all.some(m => m.subject === g.code));
             const q = materialQuery.trim().toLowerCase();
             const list = all.filter(m => (materialFilter === 'all' || m.subject === materialFilter)
                 && (!q || [m.title, m.note, m.fileName, m.addedBy].join(' ').toLowerCase().includes(q)));
@@ -5288,7 +5298,7 @@
                 <header class="bg-gradient-to-r from-sage-800 via-sage-700 to-earth-800 text-white border-b border-sage-900 md:sticky md:top-0 z-20 shadow-md">
                     <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                         <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                        <img src="favicon.svg" alt="" class="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl shadow-lg ring-2 ring-amber-300/70">
+                        <img src="logo.png?v=1211" alt="" style="object-fit:cover" class="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl shadow-lg ring-2 ring-amber-300/70">
                         <div class="space-y-1 min-w-0 flex-1">
                             <div class="flex flex-wrap items-center gap-2">
                                 <span class="text-sm sm:text-lg font-bold tracking-tight text-white break-words leading-snug">ระบบจัดการเรียนรู้ (LMS)</span>
