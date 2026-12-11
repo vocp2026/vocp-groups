@@ -250,7 +250,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-11b';
+const LMS_VERSION = '2026-12-11c';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -388,14 +388,16 @@ function lmsData_(s) {
  * ข้อมูลนักศึกษาตามสิทธิ์ (เอกสาร 5/12/2569)
  * - Admin: ทุกอย่าง (รวมสถานะลงทะเบียน/ยอดชำระใน registration)
  * - อาจารย์: ข้อมูลใบสมัคร (application) ของทุกคน — ไม่เห็น registration และ PIN
- * - TA: เฉพาะชื่อ รหัส ประเภท สถานะ และอีเมล (เพื่อแก้อีเมลลืมรหัสผ่าน) — ไม่เห็นข้อมูลใบสมัคร
+ * - TA: เฉพาะชื่อ รหัส ประเภท สถานะ อีเมล กลุ่มในชั้นเรียน และหน้าที่ (สังฆมิตตา) — ไม่เห็นข้อมูลใบสมัคร
  * - นักศึกษา: เฉพาะของตนเอง รวมข้อมูลใบสมัครที่ตนกรอก — ไม่เห็น registration และ PIN
  */
 function lmsStudentsFor_(s, students) {
   const strip = (x, keys) => { const c = Object.assign({}, x); keys.forEach(k => delete c[k]); return c; };
   if (s.role === 'admin') return students;
   if (s.role === 'teacher') return students.map(x => strip(x, ['pin', 'registration']));
-  if (s.role === 'ta') return students.map(x => ({ id: x.id, code: x.code, seq: x.seq, name: x.name, nickname: x.nickname, type: x.type, status: x.status, email: x.email || '' }));
+  // TA เห็นกลุ่มในชั้นเรียนและทีมสังฆมิตตาด้วย (เอกสาร 11.12.69) — ยังไม่เห็นข้อมูลใบสมัคร
+  if (s.role === 'ta') return students.map(x => ({ id: x.id, code: x.code, seq: x.seq, name: x.name, nickname: x.nickname, type: x.type, status: x.status, email: x.email || '',
+    classGroup: x.classGroup || '', groupName: x.groupName || '', duties: Array.isArray(x.duties) ? x.duties : [], profileGroup: x.profileGroup || '' }));
   return students.filter(x => x.id === s.userId).map(x => strip(x, ['pin', 'registration']));
 }
 
@@ -535,7 +537,8 @@ function lmsSave_(s, changes) {
             return skip(clientColl, key);
 
           case 'replays': {
-            if (!(isAdmin || s.role === 'ta')) return skip(clientColl, key);
+            // Admin ทุกอย่าง · TA และสังฆมิตตา (เอกสาร 11.12.69) ใส่/แก้ลิงก์คลิปและหมายเหตุได้ แต่ลบคาบไม่ได้
+            if (!(isAdmin || s.role === 'ta' || lmsIsSangha_(s))) return skip(clientColl, key);
             if (isDel) return isAdmin ? put('replays', key, null) : skip(clientColl, key);
             const old = cur('replays')[key] || {};
             const merged = isAdmin ? Object.assign({}, val) : Object.assign({}, old, {
