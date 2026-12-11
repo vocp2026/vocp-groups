@@ -238,6 +238,18 @@
         let editingLogId = null;
         let studentDirectorySearch = '';
         let studentDirectoryTypeFilter = 'all';
+        // มุมมองทะเบียน (บุคลากร): ค่าเริ่มต้นแสดงเฉพาะรายชื่อและกลุ่ม · เปิด/ปิดข้อมูลส่วนตัว ลงทะเบียน และอีเมลได้
+        let dirShow = (() => { try { return Object.assign({ personal: false, reg: false, email: false }, JSON.parse(localStorage.getItem('lms_dir_show') || '{}')); } catch (_) { return { personal: false, reg: false, email: false }; } })();
+        const dirExpanded = new Set();
+        window.toggleDirShow = function(k) {
+            dirShow[k] = !dirShow[k];
+            try { localStorage.setItem('lms_dir_show', JSON.stringify(dirShow)); } catch (_) {}
+            renderApp();
+        };
+        window.toggleDirRow = function(sid) {
+            if (dirExpanded.has(sid)) dirExpanded.delete(sid); else dirExpanded.add(sid);
+            renderApp();
+        };
         let passwordLookupQuery = '';
         let calendarMonthIndex = 0; // 0 = พ.ย. 2569, 1 = ธ.ค. 2569, 2 = ม.ค. 2570, 3 = ก.พ. 2570
         let selectedCalendarDate = '';
@@ -1551,8 +1563,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         ];
         const STUDENT_REG_FIELDS = [['appNo', 'เลขที่สมัคร'], ['status', 'สถานะลงทะเบียน'], ['paid', 'ยอดที่ชำระ (บาท)'], ['submittedAt', 'วันที่ส่งใบสมัคร'], ['note', 'หมายเหตุ (Admin)', 1]];
         function thaiBirthday(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? formatThaiDate(v) : (v || ''); }
-        function renderStudentProfileBlock(st) {
+        function renderStudentProfileBlock(st, flags) {
             const role = currentSession?.role;
+            const f = flags || { personal: true, reg: true, email: true };
             const isAdmin = role === 'admin', isTA = role === 'ta', isSelf = role === 'student' && st.id === currentSession.userId;
             const idJs = escapeHTML(String(st.id).replace(/'/g, ''));
             const emailRow = (isAdmin || isTA) ? `<div class="flex flex-wrap items-center gap-1.5">
@@ -1561,7 +1574,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <button type="button" onclick="staffSetStudentEmail('${idJs}', document.getElementById('stu-email-${idJs}').value)" class="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-semibold">บันทึกอีเมล</button>
                 </div>`
                 : isSelf ? `<div class="text-gray-700"><b>อีเมลลืมรหัสผ่าน:</b> ${escapeHTML(st.email || 'ยังไม่ได้ลงทะเบียน')} <button type="button" onclick="openChangePasswordModal()" class="ml-1 text-teal-800 underline font-semibold">แก้ไข</button></div>` : '';
-            if (isTA) return emailRow;
+            if (isTA) return f.email ? emailRow : '';
             const app = st.application || {};
             const has = STUDENT_APP_FIELDS.some(([k]) => app[k]);
             const val = (k, v) => k === 'birthday' ? thaiBirthday(v) : v;
@@ -1577,15 +1590,15 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <div class="font-bold text-amber-950">🔒 ข้อมูลลงทะเบียน (Admin เท่านั้น)</div>
                     ${STUDENT_REG_FIELDS.some(([k]) => reg[k]) ? STUDENT_REG_FIELDS.filter(([k]) => reg[k]).map(([k, label]) => `<div><span class="text-gray-600">${label}:</span> <b class="${k === 'status' && /ยังไม่/.test(reg[k]) ? 'text-red-700' : 'text-gray-900'}">${escapeHTML(reg[k])}</b></div>`).join('') : '<div class="text-gray-500">ยังไม่มีข้อมูล</div>'}
                 </div>` : '';
+            if (!isSelf && !f.personal && !f.reg && !f.email) return '';
             return `<div class="space-y-2 pt-1">
-                ${emailRow}
-                <details ${isSelf ? 'open' : ''} class="p-3 rounded-xl bg-white border border-sage-200">
+                ${f.email ? emailRow : ''}
+                ${f.personal ? `<details ${isSelf || flags ? 'open' : ''} class="p-3 rounded-xl bg-white border border-sage-200">
                     <summary class="font-bold text-sage-900 cursor-pointer">📋 ข้อมูลใบสมัคร${isSelf ? 'ของฉัน (เห็นเฉพาะท่าน อาจารย์ และผู้ดูแลระบบ)' : ''}</summary>
                     <div class="pt-2 space-y-2">${grid}</div>
                 </details>
-                ${regBlock}
-                ${isAdmin ? `<button type="button" onclick="openStudentProfileEditor('${idJs}')" class="px-3 py-1.5 rounded-lg bg-earth-800 text-white font-semibold">✏️ แก้ไขข้อมูลนักศึกษา</button>` : ''}
-                ${!isSelf && st.notes ? `<div class="text-amber-900 font-semibold"><b>หมายเหตุทะเบียน:</b> ${escapeHTML(st.notes)}</div>` : ''}
+                ${!isSelf && st.notes ? `<div class="text-amber-900 font-semibold"><b>หมายเหตุทะเบียน:</b> ${escapeHTML(st.notes)}</div>` : ''}` : ''}
+                ${f.reg ? regBlock : ''}
             </div>`;
         }
         window.staffSetStudentEmail = async function(sid, email) {
@@ -4785,6 +4798,17 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 ${isSanghamitta(st) ? '<span class="px-2.5 py-0.5 rounded-full bg-amber-400 text-amber-950 font-bold">🌟 สังฆมิตตา</span>' : ''}`;
         }
 
+        function renderDirToggles(role) {
+            const btn = (k, label, show) => show ? `<button type="button" onclick="toggleDirShow('${k}')" class="px-3 py-1.5 rounded-full font-bold border transition ${dirShow[k] ? 'bg-sage-700 text-white border-sage-700' : 'bg-white text-earth-800 border-cream-300 hover:bg-cream-100'}">${dirShow[k] ? '☑' : '☐'} ${label}</button>` : '';
+            return `<div class="py-2 flex flex-wrap items-center gap-1.5 border-b border-cream-200">
+                <span class="font-bold text-earth-800">แสดงข้อมูล:</span>
+                <span class="px-3 py-1.5 rounded-full bg-cream-100 text-earth-800 font-semibold">รายชื่อ + กลุ่ม (เสมอ)</span>
+                ${btn('personal', '👤 ข้อมูลส่วนตัว / ใบสมัคร', role === 'admin' || role === 'teacher')}
+                ${btn('reg', '🧾 ข้อมูลลงทะเบียน', role === 'admin')}
+                ${btn('email', '✉️ อีเมลกู้รหัสผ่าน', role === 'admin' || role === 'ta')}
+                <span class="text-gray-500">• กดที่ชื่อเพื่อเปิด/ปิดข้อมูลเฉพาะคนนั้น</span>
+            </div>`;
+        }
         function renderDirectoryViews() {
             const all = appData.students || [];
             const isAdmin = currentSession?.role === 'admin';
@@ -5470,25 +5494,38 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         </div>`}
                     </div>
                     ${isStudentViewer ? '' : renderDirectoryViews()}
-                    <div class="space-y-3 max-h-[65vh] overflow-y-auto pr-1 text-xs">
-                        ${renderDirectoryList(list, st => `
+                    <div class="space-y-2 max-h-[70vh] overflow-y-auto pr-1 text-xs">
+                        ${isStudentViewer ? '' : renderDirToggles(role)}
+                        ${renderDirectoryList(list, st => {
+                            if (isStudentViewer) return `
                             <div class="p-4 rounded-2xl border border-cream-200 bg-cream-50/50 space-y-2.5">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
-                                    <div class="font-bold text-sm text-earth-800">
-                                        ${escapeHTML(st.code)} • ${escapeHTML(st.name)} ${st.nickname ? `<span class="text-sage-700">(${escapeHTML(st.nickname)})</span>` : ''}
-                                    </div>
+                                    <div class="font-bold text-sm text-earth-800">${escapeHTML(st.code)} • ${escapeHTML(st.name)} ${st.nickname ? `<span class="text-sage-700">(${escapeHTML(st.nickname)})</span>` : ''}</div>
+                                    <div class="flex flex-wrap items-center gap-1.5">${studentGroupBadges(st)}<span class="px-2.5 py-0.5 rounded-full bg-sage-100 text-sage-900 font-bold">${escapeHTML(st.type)}</span></div>
+                                </div>
+                                ${renderStudentProfileBlock(st)}
+                            </div>`;
+                            const open = dirExpanded.has(st.id);
+                            const flags = open ? { personal: true, reg: true, email: true } : dirShow;
+                            const detail = renderStudentProfileBlock(st, flags);
+                            const idq = escapeHTML(String(st.id).replace(/'/g, ''));
+                            return `
+                            <div class="px-3 py-2 rounded-xl border ${open ? 'border-sage-400 bg-white' : 'border-cream-200 bg-cream-50/50'} space-y-1.5">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <button type="button" onclick="toggleDirRow('${idq}')" class="flex items-center gap-1.5 text-left font-bold text-sm text-earth-800 hover:text-sage-700" title="เปิด/ปิดข้อมูลของคนนี้">
+                                        <span class="text-gray-400 w-3">${open ? '▾' : '▸'}</span>
+                                        <span>${escapeHTML(st.code)} • ${escapeHTML(st.name)}</span>${st.nickname ? `<span class="text-sage-700 font-semibold">(${escapeHTML(st.nickname)})</span>` : ''}
+                                    </button>
                                     <div class="flex flex-wrap items-center gap-1.5">
                                         ${studentGroupBadges(st)}
-                                        ${role === 'admin' ? `<button type="button" onclick="openStudentGroupEditor('${escapeHTML(st.id)}')" class="px-2.5 py-0.5 rounded-full bg-white border border-earth-800 text-earth-800 font-bold hover:bg-cream-100">✏️ กลุ่ม / หน้าที่</button>` : ''}
-                                        <span class="px-2.5 py-0.5 rounded-full bg-sage-100 text-sage-900 font-bold">${escapeHTML(st.type)}</span>
-                                        ${st.province ? `<span class="px-2.5 py-0.5 rounded-full bg-white border border-cream-200 text-earth-800 font-semibold">${escapeHTML(st.province)}</span>` : ''}
-                                        ${(st.education || st.profession) ? `<span class="px-2.5 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-900 font-semibold">${escapeHTML(st.education || '-')} • ${escapeHTML(st.profession || '-')}</span>` : ''}
+                                        <span class="px-2.5 py-0.5 rounded-full bg-sage-100 text-sage-900 font-bold">${escapeHTML(st.type || '')}</span>
+                                        ${role === 'admin' ? `<button type="button" onclick="openStudentGroupEditor('${idq}')" class="px-2.5 py-0.5 rounded-full bg-white border border-earth-800 text-earth-800 font-bold hover:bg-cream-100">✏️ กลุ่ม / หน้าที่</button>
+                                        <button type="button" onclick="openStudentProfileEditor('${idq}')" class="px-2.5 py-0.5 rounded-full bg-earth-800 text-white font-bold hover:bg-earth-700">✏️ แก้ไขข้อมูล</button>` : ''}
                                     </div>
                                 </div>
-
-                                ${renderStudentProfileBlock(st)}
-                            </div>
-                        `)}
+                                ${detail ? `<div class="pl-4">${(flags.personal && (st.province || st.education || st.profession)) ? `<div class="flex flex-wrap gap-1.5 pb-1">${st.province ? `<span class="px-2.5 py-0.5 rounded-full bg-white border border-cream-200 text-earth-800 font-semibold">${escapeHTML(st.province)}</span>` : ''}${(st.education || st.profession) ? `<span class="px-2.5 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-900 font-semibold">${escapeHTML(st.education || '-')} • ${escapeHTML(st.profession || '-')}</span>` : ''}</div>` : ''}${detail}</div>` : ''}
+                            </div>`;
+                        })}
                     </div>
                 </div>
                 ${renderPasswordManagementSection(role)}
