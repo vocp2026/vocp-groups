@@ -1445,10 +1445,10 @@
                 const c0 = hasClass ? SUBJECT_COLORS[sessionColorKey(daySessions[0])] : null;
                 const isToday = iso === getTodayISO();
                 cells.push(`
-                    <div class="min-h-[3.5rem] sm:min-h-[4.75rem] p-1 sm:p-1.5 rounded-xl border-2 text-left flex flex-col gap-0.5 overflow-hidden ${hasClass ? c0.cell : 'bg-white border-cream-200 text-earth-800'} ${isToday ? 'ring-2 ring-offset-1 ring-red-500' : ''}" title="${escapeHTML(daySessions.map(x => x.title + (sessionSanghaText(x) ? ' • สังฆมิตตา: ' + sessionSanghaText(x) : '')).join('\n'))}">
+                    <div class="min-h-[3.5rem] sm:min-h-[4.75rem] p-1 sm:p-1.5 rounded-xl border-2 text-left flex flex-col gap-0.5 overflow-hidden ${hasClass ? c0.cell : 'bg-white border-cream-200 text-earth-800'} ${isToday ? 'ring-2 ring-offset-1 ring-red-500' : ''}" title="${escapeHTML(daySessions.map(x => sessionDisplayTitle(x) + (sessionSanghaText(x) ? ' • สังฆมิตตา: ' + sessionSanghaText(x) : '')).join('\n'))}">
                         <span class="font-bold text-xs">${d}</span>
                         ${daySessions.map(x => { const L = sessionShortLabel(x); const c = SUBJECT_COLORS[sessionColorKey(x)]; return `
-                        <span class="block rounded px-1 py-px text-[9px] sm:text-[10px] font-bold leading-tight ${c.pill}">${escapeHTML(L.code)}</span>
+                        <span class="block rounded px-1 py-px text-[9px] sm:text-[10px] font-bold leading-tight ${c.pill}">${escapeHTML(L.code)}${sessionNo(x) ? ` <span class="whitespace-nowrap">ครั้งที่ ${sessionNo(x)}</span>` : ''}</span>
                         <span class="hidden sm:block text-[10px] leading-tight font-semibold line-clamp-2">${escapeHTML(L.name)}</span>${sessionSanghaText(x) ? '<span class="text-[9px] leading-tight font-bold">🌟</span>' : ''}`; }).join('')}
                     </div>
                 `);
@@ -1500,7 +1500,7 @@
                                         <span class="font-bold text-sage-700">${formatThaiDate(r.date)}</span>
                                         ${r.uploadedFileName ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold break-all">ไฟล์คลิป: ${escapeHTML(r.uploadedFileName)}</span>` : ''}
                                     </div>
-                                    <div class="font-bold text-earth-800 text-sm break-words leading-snug">${escapeHTML(r.title)}</div>
+                                    <div class="font-bold text-earth-800 text-sm break-words leading-snug">${escapeHTML((() => { const s0 = (appData.sessions || []).find(s => s.id === r.sessionId || (s.date === r.date && s.title === r.title)); return s0 ? sessionDisplayTitle(s0) : r.title; })())}</div>
                                     <div class="text-gray-600 break-words">ผู้สอน: ${escapeHTML(r.instructor || '-')}</div>
                                     ${r.notes ? `<div class="text-sage-800 break-words">หมายเหตุ: ${escapeHTML(r.notes)}</div>` : ''}
                                 </div>
@@ -3421,7 +3421,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 <div class="flex flex-col lg:flex-row lg:items-center gap-3">
                     <label class="font-bold text-earth-800 shrink-0">เลือกครั้งที่เรียน:</label>
                     <select onchange="teachSessionId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
-                        ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === teachSessionId ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(s.title)}</option>`).join('')}
+                        ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === teachSessionId ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(sessionDisplayTitle(s))}</option>`).join('')}
                     </select>
                     ${editable ? `<button type="button" onclick="teacherMarkAllPresent('${sid}')" class="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0">✓ "มา" ทุกคนที่ยังไม่บันทึก</button>` : ''}
                 </div>
@@ -3493,7 +3493,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 <div class="flex flex-col lg:flex-row lg:items-center gap-3">
                     <label class="font-bold text-earth-800 shrink-0">เลือกคาบเรียน:</label>
                     <select onchange="teachReflSessionId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
-                        ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === ses.id ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(s.title)}</option>`).join('')}
+                        ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === ses.id ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(sessionDisplayTitle(s))}</option>`).join('')}
                     </select>
                     <button type="button" onclick="teachRefresh()" class="px-3 py-2.5 rounded-xl bg-white border border-cream-200 hover:bg-cream-100 font-semibold text-earth-800 shrink-0">🔄 โหลดข้อมูลล่าสุด</button>
                 </div>
@@ -4433,6 +4433,23 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (code) return code;
             return /ปฏิบัติธรรม/.test(String(ses?.title || '') + String(ses?.type || '')) ? 'practice' : 'other';
         }
+        // ครั้งที่ของแต่ละรายวิชา: นับอัตโนมัติตามลำดับวันที่ในตารางสอน (เพิ่ม/ลบ/ย้ายคาบแล้วเลขเรียงใหม่เอง)
+        function sessionNo(ses) {
+            const code = subjectOfSession(ses);
+            if (!code || !ses) return 0;
+            const list = (appData.sessions || []).filter(s => subjectOfSession(s) === code)
+                .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.time || '').localeCompare(String(b.time || '')) || String(a.id).localeCompare(String(b.id)));
+            return list.findIndex(s => s.id === ses.id) + 1;
+        }
+        // ชื่อคาบที่แสดง: ตัด "(ครั้งที่ x)" ที่พิมพ์ไว้เดิม แล้วใส่ครั้งที่ที่นับอัตโนมัติ
+        function sessionDisplayTitle(ses) {
+            const t = String(ses?.title || '').replace(/\s*\(\s*ครั้งที่\s*[\d๐-๙]+\s*\)/g, '').replace(/\s{2,}/g, ' ').trim();
+            const n = sessionNo(ses);
+            if (!n) return t;
+            const code = subjectOfSession(ses);
+            const at = t.indexOf(code) === 0 ? t.search(/\s*\[/) : -1;
+            return at > 0 ? `${t.slice(0, at)} (ครั้งที่ ${n})${t.slice(at)}` : `${t} (ครั้งที่ ${n})`;
+        }
         function sessionShortLabel(ses) {
             const code = subjectOfSession(ses);
             if (code) return { code, name: subjectName(code) };
@@ -5004,10 +5021,10 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                     <div class="space-y-0.5 min-w-0 flex-1">
                                         <div class="flex flex-wrap items-center gap-2">
                                             <span class="font-bold">${formatThaiDate(ses.date)}</span>
-                                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${SUBJECT_COLORS[sessionColorKey(ses)].pill}">${escapeHTML(sessionShortLabel(ses).code)}</span>
+                                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold ${SUBJECT_COLORS[sessionColorKey(ses)].pill}">${escapeHTML(sessionShortLabel(ses).code)}${sessionNo(ses) ? ` • ครั้งที่ ${sessionNo(ses)}` : ''}</span>
                                             <span class="px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${theme.pillClass}">${escapeHTML(ses.time)}</span>
                                         </div>
-                                        <div class="font-bold text-sm mt-1 break-words">${escapeHTML(ses.title)}</div>
+                                        <div class="font-bold text-sm mt-1 break-words">${escapeHTML(sessionDisplayTitle(ses))}</div>
                                         <div class="text-gray-600 mt-0.5 break-words">ผู้สอน: ${escapeHTML(ses.instructor)}</div>
                                         ${sessionSanghaText(ses) ? `<div class="text-amber-900 mt-0.5 break-words font-semibold">🌟 สังฆมิตตา: ${escapeHTML(sessionSanghaText(ses))}</div>` : ''}
                                         <div class="text-[11px] font-semibold text-gray-700 break-words">${escapeHTML(ses.location)}</div>
@@ -5092,7 +5109,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <label class="font-bold text-earth-800 shrink-0">เลือกครั้งที่เรียน / รายวิชา:</label>
                             <select onchange="selectedAttendanceSessionId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
-                                ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === activeSes?.id ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(s.title)}</option>`).join('')}
+                                ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === activeSes?.id ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(sessionDisplayTitle(s))}</option>`).join('')}
                             </select>
                         </div>
 
@@ -5201,7 +5218,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                         return `
                                         <tr class="hover:bg-cream-50/70">
                                             <td class="p-3 font-semibold whitespace-nowrap">${formatThaiDate(s.date)}</td>
-                                            <td class="p-3 font-semibold text-earth-800">${escapeHTML(s.title)}</td>
+                                            <td class="p-3 font-semibold text-earth-800">${escapeHTML(sessionDisplayTitle(s))}</td>
                                             <td class="p-3 text-emerald-800 font-semibold">${escapeHTML(rec.checkInTime || '-')}</td>
                                             <td class="p-3 text-sage-800 font-semibold">${escapeHTML(rec.checkOutTime || '-')}</td>
                                             <td class="p-3"><span class="px-2.5 py-1 rounded-full font-bold ${stBadge.badgeClass}">${stBadge.label}</span></td>
