@@ -204,7 +204,7 @@
                     classroom: 'ห้องเรียน A 103 อาคารเรียนรวม โซน A อ.วังน้อย จ.พระนครศรีอยุธยา',
                     zoomId: '954 258 8616',
                     zoomPass: '2569',
-                    zoomUrl: 'https://zoom.us/j/9542588616',
+                    zoomUrl: 'https://zoom.us/j/9542588616?pwd=CpVo50mPf46diys3KUNcNOe2BLoCyZ.1&omn=94812007508',
                     classHours: '18:00 - 21:00 น.'
                 },
                 // บัญชีผู้ใช้และรหัสผ่านทั้งหมดอยู่ใน Google Sheet และตรวจที่เซิร์ฟเวอร์ (Apps Script) เท่านั้น
@@ -744,11 +744,37 @@
             const payload = { exportedAt: new Date().toISOString(), course: appData.courseInfo?.name || 'ป.จว. รุ่นที่ 1', data: appData };
             const a = document.createElement('a');
             a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
-            a.download = `backup_lms_pjw1_${getTodayISO()}.json`;
+            const now = new Date(), pad = n => String(n).padStart(2, '0');
+            a.download = `สำรองข้อมูล_LMS_ปจว1_${getTodayISO()}_${pad(now.getHours())}${pad(now.getMinutes())}.json`;
             document.body.appendChild(a);
             a.click();
             setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
             showToast('ดาวน์โหลดไฟล์สำรองแล้ว — เก็บไฟล์ไว้ในที่ปลอดภัย');
+        };
+
+        // Restore จากไฟล์สำรอง (.json) — ยืนยัน 2 ครั้ง
+        window.restoreBackupFile = function(input) {
+            if (currentSession?.role !== 'admin') return;
+            const file = input?.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                input.value = '';
+                let parsed;
+                try { parsed = JSON.parse(String(reader.result || '')); } catch (_) { showToast('ไฟล์นี้ไม่ใช่ไฟล์สำรองที่ถูกต้อง', 'error'); return; }
+                const data = parsed && parsed.data ? parsed.data : parsed;
+                if (!data || !Array.isArray(data.students) || !Array.isArray(data.sessions)) { showToast('ไฟล์นี้ไม่ใช่ไฟล์สำรองของระบบ LMS', 'error'); return; }
+                const when = parsed.exportedAt ? new Date(parsed.exportedAt).toLocaleString('th-TH') : 'ไม่ระบุ';
+                if (!confirm(`ยืนยันครั้งที่ 1/2: Restore ข้อมูลจากไฟล์ "${file.name}"\nสำรองเมื่อ: ${when}\nนักศึกษา ${data.students.length} คน • ตารางเรียน ${data.sessions.length} คาบ\n\nข้อมูลปัจจุบันจะถูกแทนที่ทั้งหมด`)) return;
+                if (!confirm('ยืนยันครั้งที่ 2/2: แน่ใจหรือไม่? การ Restore ย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลดไฟล์สำรองปัจจุบันเก็บไว้ก่อน)')) return;
+                appData = data;
+                practiceLoadedFor = null;
+                saveAppData(appData);
+                showToast('Restore ข้อมูลจากไฟล์สำรองเรียบร้อยแล้ว');
+                renderApp();
+            };
+            reader.onerror = () => showToast('อ่านไฟล์ไม่สำเร็จ', 'error');
+            reader.readAsText(file);
         };
 
         window.restoreBackupJson = function() {
@@ -1419,11 +1445,11 @@
                 const c0 = hasClass ? SUBJECT_COLORS[sessionColorKey(daySessions[0])] : null;
                 const isToday = iso === getTodayISO();
                 cells.push(`
-                    <div class="min-h-[3.5rem] sm:min-h-[4.75rem] p-1 sm:p-1.5 rounded-xl border-2 text-left flex flex-col gap-0.5 overflow-hidden ${hasClass ? c0.cell : 'bg-white border-cream-200 text-earth-800'} ${isToday ? 'ring-2 ring-offset-1 ring-red-500' : ''}" title="${escapeHTML(daySessions.map(x => x.title).join('\n'))}">
+                    <div class="min-h-[3.5rem] sm:min-h-[4.75rem] p-1 sm:p-1.5 rounded-xl border-2 text-left flex flex-col gap-0.5 overflow-hidden ${hasClass ? c0.cell : 'bg-white border-cream-200 text-earth-800'} ${isToday ? 'ring-2 ring-offset-1 ring-red-500' : ''}" title="${escapeHTML(daySessions.map(x => x.title + (sessionSanghaText(x) ? ' • สังฆมิตตา: ' + sessionSanghaText(x) : '')).join('\n'))}">
                         <span class="font-bold text-xs">${d}</span>
                         ${daySessions.map(x => { const L = sessionShortLabel(x); const c = SUBJECT_COLORS[sessionColorKey(x)]; return `
                         <span class="block rounded px-1 py-px text-[9px] sm:text-[10px] font-bold leading-tight ${c.pill}">${escapeHTML(L.code)}</span>
-                        <span class="hidden sm:block text-[10px] leading-tight font-semibold line-clamp-2">${escapeHTML(L.name)}</span>`; }).join('')}
+                        <span class="hidden sm:block text-[10px] leading-tight font-semibold line-clamp-2">${escapeHTML(L.name)}</span>${sessionSanghaText(x) ? '<span class="text-[9px] leading-tight font-bold">🌟</span>' : ''}`; }).join('')}
                     </div>
                 `);
             }
@@ -1543,7 +1569,11 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 <div class="${wide ? 'md:col-span-2' : ''}"><span class="text-gray-500">${label}:</span> <span class="text-gray-900 whitespace-pre-wrap">${escapeHTML(val(k, app[k]))}</span></div>`).join('')}</div>`
                 : '<div class="text-gray-500">ยังไม่มีข้อมูลใบสมัคร</div>';
             const reg = st.registration || {};
-            const regBlock = isAdmin ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+            const selfReg = isSelf && STUDENT_REG_FIELDS.some(([k]) => k !== 'note' && reg[k]) ? `<div class="p-3 rounded-xl bg-sage-50 border border-sage-200 space-y-1">
+                    <div class="font-bold text-sage-900">🧾 ข้อมูลการลงทะเบียนของฉัน</div>
+                    ${STUDENT_REG_FIELDS.filter(([k]) => k !== 'note' && reg[k]).map(([k, label]) => `<div><span class="text-gray-600">${label}:</span> <b>${escapeHTML(k === 'submittedAt' ? thaiBirthday(reg[k]) : reg[k])}</b></div>`).join('')}
+                </div>` : '';
+            const regBlock = isSelf ? selfReg : isAdmin ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
                     <div class="font-bold text-amber-950">🔒 ข้อมูลลงทะเบียน (Admin เท่านั้น)</div>
                     ${STUDENT_REG_FIELDS.some(([k]) => reg[k]) ? STUDENT_REG_FIELDS.filter(([k]) => reg[k]).map(([k, label]) => `<div><span class="text-gray-600">${label}:</span> <b class="${k === 'status' && /ยังไม่/.test(reg[k]) ? 'text-red-700' : 'text-gray-900'}">${escapeHTML(reg[k])}</b></div>`).join('') : '<div class="text-gray-500">ยังไม่มีข้อมูล</div>'}
                 </div>` : '';
@@ -3395,7 +3425,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     </select>
                     ${editable ? `<button type="button" onclick="teacherMarkAllPresent('${sid}')" class="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0">✓ "มา" ทุกคนที่ยังไม่บันทึก</button>` : ''}
                 </div>
-                <div class="text-gray-600">${escapeHTML(ses.time || '')} • ผู้สอน: ${escapeHTML(ses.instructor || '-')}</div>
+                <div class="text-gray-600">${escapeHTML(ses.time || '')} • ผู้สอน: ${escapeHTML(ses.instructor || '-')}${sessionSanghaText(ses) ? ` • 🌟 สังฆมิตตา: ${escapeHTML(sessionSanghaText(ses))}` : ''}</div>
                 ${editable ? '' : `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">ดูอย่างเดียว — ${currentSession?.role === 'ta' ? 'การเช็กชื่อแทนทำได้โดยอาจารย์ผู้สอนและผู้ดูแลระบบ' : 'คาบนี้ไม่ใช่รายวิชาที่ท่านรับผิดชอบ'}</div>`}
                 <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-center">
                     <div class="p-2.5 rounded-xl border bg-white text-earth-800 border-cream-200"><div class="text-[11px]">เช็กชื่อเข้าแล้ว</div><div class="text-lg font-bold">${selfIn}/${students.length}</div></div>
@@ -4096,6 +4126,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         }
 
         const SANGHA_REPLAY_VERSION = '2026-12-11c';
+        // ลิงก์ห้องเรียนออนไลน์ (เอกสาร 11.12.69 ครั้งที่ 3)
+        const ONLINE_CLASS_URL = 'https://zoom.us/j/9542588616?pwd=CpVo50mPf46diys3KUNcNOe2BLoCyZ.1&omn=94812007508';
         function renderSanghaTab() {
             if (!materialsServerReady()) {
                 return `<div class="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 text-xs font-semibold">หน้าที่สังฆมิตตาจะใช้ได้เมื่อผู้ดูแลระบบอัปเดต Apps Script เป็นเวอร์ชัน ${MATERIALS_SERVER_VERSION}</div>`;
@@ -4473,6 +4505,11 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <div><label class="block font-semibold mb-1">สถานที่</label><input id="ses-location" type="text" value="${escapeHTML(ses.location || '')}" placeholder="Zoom / ห้องเรียน A 103" class="${inp}"></div>
                 </div>
                 <div><label class="block font-semibold mb-1">ผู้สอน</label><input id="ses-instructor" type="text" value="${escapeHTML(ses.instructor || '')}" class="${inp}"></div>
+                <div><label class="block font-semibold mb-1">🌟 สังฆมิตตาประจำคาบ</label>
+                    ${(() => { const sg = (appData.students || []).filter(isSanghamitta); const sel = Array.isArray(ses.sanghaIds) ? ses.sanghaIds : [];
+                        return sg.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-40 overflow-y-auto p-2 rounded-xl border border-amber-200 bg-amber-50/50">${sg.map(st => `<label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" class="ses-sangha w-4 h-4" value="${escapeHTML(st.id)}" data-name="${escapeHTML(sanghaLabel(st))}" ${sel.includes(st.id) ? 'checked' : ''}> ${escapeHTML(st.code)} ${escapeHTML(sanghaLabel(st))}</label>`).join('')}</div>`
+                            : '<div class="text-gray-500">ยังไม่มีนักศึกษาที่ทำหน้าที่สังฆมิตตา (กำหนดได้ที่ทะเบียนนักศึกษา → จัดกลุ่ม)</div>'; })()}
+                    <input id="ses-sangha-other" type="text" value="${escapeHTML(ses.sanghaOther || '')}" placeholder="หรือพิมพ์ชื่อเพิ่มเติม (ไม่บังคับ)" class="${inp} mt-1.5"></div>
                 <div class="flex flex-col sm:flex-row gap-2 pt-2">
                     <button type="submit" class="flex-1 py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">${isNew ? '+ เพิ่มคาบเรียน' : 'บันทึกการแก้ไข'}</button>
                     ${isNew ? '' : `<button type="button" onclick="deleteSessionAdmin('${escapeHTML(ses.id)}')" class="py-2.5 px-4 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-bold border border-red-200">ลบคาบนี้</button>`}
@@ -4486,7 +4523,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (!v('date') || !v('title')) { showToast('กรุณาใส่วันที่และหัวข้อ', 'error'); return; }
             const list = Array.isArray(appData.sessions) ? appData.sessions : (appData.sessions = []);
             const old = list.find(s => s.id === id);
-            const rec = Object.assign({}, old || {}, { id: id || `SES-${Date.now()}`, date: v('date'), time: v('time'), title: v('title'), type: v('type'), location: v('location'), instructor: v('instructor') });
+            const sgBoxes = [...document.querySelectorAll('.ses-sangha:checked')];
+            const rec = Object.assign({}, old || {}, { id: id || `SES-${Date.now()}`, date: v('date'), time: v('time'), title: v('title'), type: v('type'), location: v('location'), instructor: v('instructor'),
+                sanghaIds: sgBoxes.map(b => b.value), sanghaNames: sgBoxes.map(b => b.getAttribute('data-name')), sanghaOther: v('sangha-other') });
             if (old) list[list.indexOf(old)] = rec; else list.push(rec);
             list.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.time).localeCompare(String(b.time)));
             saveAppData(appData);
@@ -4537,6 +4576,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             return st ? st.groupName : '';
         }
         function isSanghamitta(st) { return Array.isArray(st?.duties) && st.duties.includes(DUTY_SANGHAMITTA); }
+        function sanghaLabel(st) { return st.nickname ? `${st.name} (${st.nickname})` : String(st.name || ''); }
+        // ชื่อสังฆมิตตาประจำคาบ (เก็บชื่อไว้ในคาบ เพราะนักศึกษาไม่เห็นรายชื่อเพื่อน)
+        function sessionSanghaText(ses) { return [...(Array.isArray(ses?.sanghaNames) ? ses.sanghaNames : []), ...(ses?.sanghaOther ? [ses.sanghaOther] : [])].filter(Boolean).join(', '); }
         async function loadPublicGroups(force) {
             if ((publicGroupMap && !force) || publicGroupLoading || !SERVER_URL) return;
             publicGroupLoading = true;
@@ -4621,6 +4663,103 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             showToast('บันทึกกลุ่มและหน้าที่แล้ว');
             renderApp();
         };
+        // ----- จัดนักศึกษาเข้ากลุ่มแบบรวม (เอกสาร 11.12.69 ครั้งที่ 3 · Admin) -----
+        window.openBulkGroupEditor = function() {
+            if (currentSession?.role !== 'admin') return;
+            const all = (appData.students || []).slice().sort((a, b) => String(a.code).localeCompare(String(b.code)));
+            const used = all.map(classGroupOf).filter(Boolean);
+            const maxG = Math.max(8, ...used, 0);
+            const opts = cur => `<option value="0">—</option>${Array.from({ length: 12 }, (_, i) => i + 1).map(n => `<option value="${n}" ${n === cur ? 'selected' : ''}>กลุ่ม ${n}</option>`).join('')}`;
+            openModal('👥 จัดนักศึกษาเข้ากลุ่ม', `
+            <form onsubmit="saveBulkGroups(event)" class="space-y-3 text-xs">
+                <div class="p-3 rounded-xl bg-cream-50 border border-cream-200 space-y-2">
+                    <div class="font-bold text-earth-800">ชื่อกลุ่มในชั้นเรียน (ไม่บังคับ)</div>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">${Array.from({ length: maxG }, (_, i) => i + 1).map(n => `<label class="block"><span class="text-gray-600">กลุ่ม ${n}</span><input data-gname="${n}" type="text" value="${escapeHTML(classGroupName(n))}" class="w-full px-2 py-1.5 rounded-lg border border-cream-200 bg-white"></label>`).join('')}</div>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-semibold">แบ่งอัตโนมัติ:</span>
+                    <input id="bg-auto-n" type="number" min="2" max="12" value="${Math.max(2, new Set(used).size || 8)}" class="w-20 px-2 py-1.5 rounded-lg border border-cream-200">
+                    <span>กลุ่ม</span>
+                    <button type="button" onclick="bulkAutoGroups()" class="px-3 py-1.5 rounded-lg bg-white border border-earth-800 text-earth-800 font-bold">เติมคละกลุ่มตามพื้นฐาน (ยังไม่บันทึก)</button>
+                </div>
+                <div class="max-h-[50vh] overflow-y-auto border border-cream-200 rounded-xl">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="sticky top-0 bg-sage-100"><tr><th class="p-2">นักศึกษา</th><th class="p-2">พื้นฐาน</th><th class="p-2">กลุ่มในชั้นเรียน</th><th class="p-2 text-center">🌟 สังฆมิตตา</th></tr></thead>
+                        <tbody class="divide-y divide-cream-200">${all.map(st => `<tr data-sid="${escapeHTML(st.id)}" data-pg="${profileGroupOf(st)}">
+                            <td class="p-2"><b>${escapeHTML(st.code)}</b> ${escapeHTML(st.name)}${st.nickname ? ` (${escapeHTML(st.nickname)})` : ''}</td>
+                            <td class="p-2">กลุ่ม ${profileGroupOf(st)}</td>
+                            <td class="p-2"><select class="bg-class px-2 py-1 rounded-lg border border-cream-200 bg-white">${opts(classGroupOf(st))}</select></td>
+                            <td class="p-2 text-center"><input type="checkbox" class="bg-sangha w-4 h-4" ${isSanghamitta(st) ? 'checked' : ''}></td>
+                        </tr>`).join('')}</tbody>
+                    </table>
+                </div>
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">💾 บันทึกการจัดกลุ่มทั้งหมด</button>
+            </form>`, true);
+        };
+        // คละกลุ่มตามพื้นฐาน (1–4) ให้แต่ละกลุ่มมีคนหลากหลาย — เติมเฉพาะในฟอร์ม ยังไม่บันทึก
+        window.bulkAutoGroups = function() {
+            const n = Math.min(12, Math.max(2, Number(document.getElementById('bg-auto-n')?.value) || 8));
+            const rows = [...document.querySelectorAll('tr[data-sid]')].sort((a, b) => Number(a.dataset.pg) - Number(b.dataset.pg));
+            rows.forEach((tr, i) => { tr.querySelector('.bg-class').value = String((i % n) + 1); });
+            showToast(`เติมกลุ่ม 1–${n} แบบคละพื้นฐานแล้ว ตรวจแล้วกด "บันทึก"`);
+        };
+        window.saveBulkGroups = function(event) {
+            event.preventDefault();
+            if (currentSession?.role !== 'admin') return;
+            const names = {};
+            document.querySelectorAll('[data-gname]').forEach(el => { names[el.getAttribute('data-gname')] = el.value.trim(); });
+            let changed = 0;
+            document.querySelectorAll('tr[data-sid]').forEach(tr => {
+                const st = (appData.students || []).find(s => s.id === tr.dataset.sid);
+                if (!st) return;
+                const before = JSON.stringify([st.classGroup, st.groupName, st.duties]);
+                const g = Number(tr.querySelector('.bg-class').value) || 0;
+                st.classGroup = g;
+                st.groupName = g ? (names[g] || '') : '';
+                const duties = (Array.isArray(st.duties) ? st.duties : []).filter(d => d !== DUTY_SANGHAMITTA);
+                if (tr.querySelector('.bg-sangha').checked) duties.push(DUTY_SANGHAMITTA);
+                st.duties = duties;
+                if (JSON.stringify([st.classGroup, st.groupName, st.duties]) !== before) changed++;
+            });
+            if (!changed) { closeModal(); showToast('ไม่มีการเปลี่ยนแปลง'); return; }
+            saveAppData(appData);
+            closeModal();
+            showToast(`บันทึกการจัดกลุ่มแล้ว ${changed} คน (สังฆมิตตาที่เพิ่มใหม่ต้องออกจากระบบแล้วเข้าใหม่)`);
+            renderApp();
+        };
+        // ----- เพิ่มนักศึกษา (Admin) -----
+        window.openAddStudent = function() {
+            if (currentSession?.role !== 'admin') return;
+            const inp = 'w-full px-3 py-2 rounded-xl border border-cream-200 bg-white';
+            openModal('+ เพิ่มนักศึกษา', `
+            <form onsubmit="saveAddStudent(event)" class="space-y-3 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div><label class="block font-semibold mb-1">รหัสนักศึกษา (เลขที่) *</label><input id="ns-code" type="text" required placeholder="เช่น 74-121" class="${inp}"></div>
+                    <div><label class="block font-semibold mb-1">ประเภท</label><select id="ns-type" class="${inp}"><option>ฆราวาส</option><option>พระภิกษุ</option></select></div>
+                    <div class="sm:col-span-2"><label class="block font-semibold mb-1">ชื่อ ฉายา นามสกุล *</label><input id="ns-name" type="text" required class="${inp}"></div>
+                    <div><label class="block font-semibold mb-1">ชื่อเล่น</label><input id="ns-nick" type="text" class="${inp}"></div>
+                    <div><label class="block font-semibold mb-1">รหัสผ่านเริ่มต้น</label><input id="ns-pin" type="text" value="1234" class="${inp}"></div>
+                </div>
+                <p class="text-gray-600">บันทึกแล้วกด "✏️ แก้ไขข้อมูลนักศึกษา" ในทะเบียนเพื่อเพิ่มข้อมูลใบสมัครและการลงทะเบียน</p>
+                <button type="submit" class="w-full py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">+ เพิ่มนักศึกษา</button>
+            </form>`);
+        };
+        window.saveAddStudent = function(event) {
+            event.preventDefault();
+            if (currentSession?.role !== 'admin') return;
+            const v = id => (document.getElementById(id)?.value || '').trim();
+            const code = v('ns-code').replace(/[๐-๙]/g, d => '๐๑๒๓๔๕๖๗๘๙'.indexOf(d));
+            if (!/^[\w-]{2,20}$/.test(code)) { showToast('รหัสนักศึกษาไม่ถูกต้อง', 'error'); return; }
+            const list = appData.students || (appData.students = []);
+            if (list.some(s => String(s.code) === code || s.id === `ST-${code}`)) { showToast('มีรหัสนักศึกษานี้แล้ว', 'error'); return; }
+            const seq = (code.split('-').pop() || '').padStart(3, '0');
+            list.push({ id: `ST-${code}`, code, seq, name: v('ns-name'), nickname: v('ns-nick'), type: v('ns-type') || 'ฆราวาส', status: 'กำลังศึกษา', pin: v('ns-pin') || '1234', notes: '', application: {}, registration: {} });
+            saveAppData(appData);
+            closeModal();
+            showToast(`เพิ่มนักศึกษา ${code} แล้ว`);
+            renderApp();
+        };
+
         function studentGroupBadges(st) {
             const pg = PROFILE_GROUPS[profileGroupOf(st) - 1];
             const cg = classGroupOf(st);
@@ -4640,7 +4779,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 <div class="font-bold text-earth-800">เลือกดูตามกลุ่ม:</div>
                 <div class="flex flex-wrap gap-1.5">
                     ${btn('all', 'ทั้งหมด', all.length)}
-                    ${currentSession?.role === 'ta' ? '' : PROFILE_GROUPS.map(g => btn('p' + g.n, `กลุ่มที่ ${g.n} ${g.name.split(' (')[0]}`, all.filter(s => profileGroupOf(s) === g.n).length)).join('')}
+                    ${PROFILE_GROUPS.map(g => btn('p' + g.n, `กลุ่มที่ ${g.n} ${g.name.split(' (')[0]}`, all.filter(s => profileGroupOf(s) === g.n).length)).join('')}
                     ${btn('class', 'กลุ่มที่ 5 กลุ่มในชั้นเรียน', `${classCount} กลุ่ม`)}
                     ${btn('sangha', 'กลุ่มที่ 6 ทีมสังฆมิตตา', all.filter(isSanghamitta).length, 'bg-amber-200')}
                 </div>
@@ -4831,6 +4970,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                             <div class="text-xs text-gray-500">ห้องเรียนออนไลน์ (Zoom)</div>
                             <div class="text-sm font-bold text-earth-800 mt-1">ID: ${escapeHTML(cInfo.zoomId || '954 258 8616')}</div>
                             <div class="text-xs text-sage-700">Passcode: ${escapeHTML(cInfo.zoomPass || '2569')}</div>
+                            <a href="${escapeHTML(ONLINE_CLASS_URL)}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm">🎥 ลิงก์เข้าสู่ห้องเรียนออนไลน์</a>
                         </div>
                         <div class="bg-white p-5 rounded-2xl border border-cream-200">
                             <div class="text-xs text-gray-500">แบบบันทึกการให้การปรึกษา${role === 'student' ? 'ของฉัน' : ''}</div>
@@ -4869,6 +5009,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                         </div>
                                         <div class="font-bold text-sm mt-1 break-words">${escapeHTML(ses.title)}</div>
                                         <div class="text-gray-600 mt-0.5 break-words">ผู้สอน: ${escapeHTML(ses.instructor)}</div>
+                                        ${sessionSanghaText(ses) ? `<div class="text-amber-900 mt-0.5 break-words font-semibold">🌟 สังฆมิตตา: ${escapeHTML(sessionSanghaText(ses))}</div>` : ''}
                                         <div class="text-[11px] font-semibold text-gray-700 break-words">${escapeHTML(ses.location)}</div>
                                         ${matchedReplay?.notes ? `<div class="text-[11px] text-sage-800 break-words">รายละเอียดดูย้อนหลัง: ${escapeHTML(matchedReplay.notes)}</div>` : ''}
                                     </div>
@@ -5301,6 +5442,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                             }</p>
                         </div>
                         ${isStudentViewer ? '' : `<div class="flex flex-wrap items-center gap-2">
+                            ${role === 'admin' ? `<button type="button" onclick="openBulkGroupEditor()" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">👥 จัดนักศึกษาเข้ากลุ่ม</button>
+                            <button type="button" onclick="openAddStudent()" class="px-3 py-2 rounded-xl bg-earth-800 hover:bg-earth-700 text-white text-xs font-bold">+ เพิ่มนักศึกษา</button>` : ''}
                             <select onchange="studentDirectoryTypeFilter = this.value; renderApp();" class="px-3 py-2 rounded-xl border border-cream-200 text-xs bg-cream-50">
                                 <option value="all" ${studentDirectoryTypeFilter === 'all' ? 'selected' : ''}>ทั้งหมด (${(appData.students || []).length})</option>
                                 <option value="พระภิกษุ" ${studentDirectoryTypeFilter === 'พระภิกษุ' ? 'selected' : ''}>พระภิกษุ (${(appData.students || []).filter(x => x.type === 'พระภิกษุ').length})</option>
@@ -5373,22 +5516,26 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                             </div>
                             <div class="p-4 rounded-2xl bg-sage-50 border border-sage-200 space-y-2 flex flex-col justify-between">
                                 <div>
-                                    <div class="font-bold text-sm text-sage-900">1. สำรองข้อมูลทั้งระบบ (.JSON)</div>
+                                    <div class="font-bold text-sm text-sage-900">1. สำรองข้อมูลและ Restore</div>
                                     <p class="text-gray-700 mt-1">ดาวน์โหลดข้อมูลรายชื่อนักศึกษา การเช็กชื่อ บันทึกการปรึกษา และลิงก์วิดีโอเก็บไว้เป็นไฟล์สำรอง</p>
                                 </div>
                                 <div class="flex flex-col gap-2">
                                     <button type="button" onclick="downloadBackupFile()" class="w-full py-2.5 px-4 rounded-xl bg-sage-700 hover:bg-sage-800 text-white font-bold shadow-sm transition">
                                         💾 ดาวน์โหลดไฟล์สำรอง (.json)
                                     </button>
-                                    <button type="button" onclick="exportBackupJson()" class="w-full py-2 px-4 rounded-xl bg-white hover:bg-sage-100 text-sage-900 border border-sage-300 font-bold transition">
-                                        📋 คัดลอก / กู้คืนข้อมูล (กู้คืนต้องยืนยัน 2 ครั้ง)
+                                    <label class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-sage-100 text-sage-900 border border-sage-400 font-bold transition text-center cursor-pointer">
+                                        📂 Restore จากไฟล์สำรอง (ยืนยัน 2 ครั้ง)
+                                        <input type="file" accept=".json,application/json" onchange="restoreBackupFile(this)" class="hidden">
+                                    </label>
+                                    <button type="button" onclick="exportBackupJson()" class="w-full py-1.5 px-4 rounded-xl bg-white hover:bg-sage-50 text-gray-600 border border-cream-200 font-semibold transition">
+                                        📋 ดู / คัดลอกข้อมูลสำรองแบบข้อความ
                                     </button>
                                 </div>
                             </div>
 
                             <div class="p-4 rounded-2xl bg-red-50/70 border border-red-200 space-y-2 flex flex-col justify-between">
                                 <div>
-                                    <div class="font-bold text-sm text-red-900">2. ล้างข้อมูลทดลองใช้ / รีเซ็ตระบบ</div>
+                                    <div class="font-bold text-sm text-red-900">2. ล้างข้อมูลทดสอบระบบ / รีเซ็ตระบบ</div>
                                     <p class="text-gray-700 mt-1">มีระบบป้องกันการกดพลาด: ต้องยืนยัน 2 ครั้งและใส่รหัสผ่าน Admin ทุกครั้ง</p>
                                 </div>
                                 <div class="flex flex-col gap-2">
