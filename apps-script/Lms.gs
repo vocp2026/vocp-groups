@@ -162,7 +162,7 @@ const LMS_DEFAULT_COURSE_INFO = {
   classroom: 'ห้องเรียน A 103 อาคารเรียนรวม โซน A อ.วังน้อย จ.พระนครศรีอยุธยา',
   zoomId: '954 258 8616',
   zoomPass: '2569',
-  zoomUrl: 'https://zoom.us/j/9542588616',
+  zoomUrl: 'https://zoom.us/j/9542588616?pwd=CpVo50mPf46diys3KUNcNOe2BLoCyZ.1&omn=94812007508',
   classHours: '18:00 - 21:00 น.'
 };
 
@@ -250,7 +250,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-11c';
+const LMS_VERSION = '2026-12-11d';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -389,16 +389,35 @@ function lmsData_(s) {
  * - Admin: ทุกอย่าง (รวมสถานะลงทะเบียน/ยอดชำระใน registration)
  * - อาจารย์: ข้อมูลใบสมัคร (application) ของทุกคน — ไม่เห็น registration และ PIN
  * - TA: เฉพาะชื่อ รหัส ประเภท สถานะ อีเมล กลุ่มในชั้นเรียน และหน้าที่ (สังฆมิตตา) — ไม่เห็นข้อมูลใบสมัคร
- * - นักศึกษา: เฉพาะของตนเอง รวมข้อมูลใบสมัครที่ตนกรอก — ไม่เห็น registration และ PIN
+ * - นักศึกษา: เฉพาะของตนเอง รวมข้อมูลใบสมัครและการลงทะเบียนของตน — ไม่เห็นหมายเหตุ Admin และ PIN
  */
 function lmsStudentsFor_(s, students) {
   const strip = (x, keys) => { const c = Object.assign({}, x); keys.forEach(k => delete c[k]); return c; };
   if (s.role === 'admin') return students;
   if (s.role === 'teacher') return students.map(x => strip(x, ['pin', 'registration']));
   // TA เห็นกลุ่มในชั้นเรียนและทีมสังฆมิตตาด้วย (เอกสาร 11.12.69) — ยังไม่เห็นข้อมูลใบสมัคร
+  // TA (เอกสาร 11.12.69 ครั้งที่ 3): ดูทะเบียนและกลุ่มต่าง ๆ — ส่งกลุ่มตามพื้นฐานที่คำนวณแล้ว ไม่ส่งข้อมูลใบสมัครและยอดชำระ
   if (s.role === 'ta') return students.map(x => ({ id: x.id, code: x.code, seq: x.seq, name: x.name, nickname: x.nickname, type: x.type, status: x.status, email: x.email || '',
-    classGroup: x.classGroup || '', groupName: x.groupName || '', duties: Array.isArray(x.duties) ? x.duties : [], profileGroup: x.profileGroup || '' }));
-  return students.filter(x => x.id === s.userId).map(x => strip(x, ['pin', 'registration']));
+    province: x.province || '', education: x.education || '', profession: x.profession || '',
+    classGroup: x.classGroup || '', groupName: x.groupName || '', duties: Array.isArray(x.duties) ? x.duties : [], profileGroup: lmsProfileGroup_(x) }));
+  // นักศึกษา: ข้อมูลของตนเอง รวมข้อมูลการลงทะเบียนของตน (ไม่รวมหมายเหตุของ Admin และ PIN)
+  return students.filter(x => x.id === s.userId).map(x => {
+    const c = strip(x, ['pin']);
+    if (c.registration) { c.registration = Object.assign({}, c.registration); delete c.registration.note; }
+    return c;
+  });
+}
+
+/** กลุ่มตามพื้นฐาน 1–4 (ตรงกับ autoProfileGroup ในหน้าเว็บ) — ใช้ค่าที่ Admin กำหนดเองก่อน */
+function lmsProfileGroup_(st) {
+  const n = Number(st.profileGroup);
+  if (n >= 1 && n <= 4) return n;
+  const no = v => { const t = String(v || '').trim(); return !t || /^(-|–|ไม่|no\b|none|n\/a)/i.test(t); };
+  const med0 = st.meditation || {}, cou = st.counseling || {};
+  const yrs = Number((String(med0.years || '').match(/[\d.]+/) || [0])[0]) || 0;
+  const med = yrs >= 10 || /สม่ำเสมอ|ต่อเนื่อง|เป็นประจำ/.test(String(med0.hasPracticed || ''));
+  const psy = !no(cou.hasExperience) || (!cou.hasExperience && !no(cou.details));
+  return med && psy ? 1 : med ? 2 : psy ? 3 : 4;
 }
 
 /** Admin / TA แก้อีเมลลืมรหัสผ่านของนักศึกษา (กรณีพิมพ์ผิดหรืออีเมลใช้ไม่ได้) */
