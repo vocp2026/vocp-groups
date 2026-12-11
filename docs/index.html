@@ -739,12 +739,27 @@
             }
         };
 
+        window.downloadBackupFile = function() {
+            if (currentSession?.role !== 'admin') return;
+            const payload = { exportedAt: new Date().toISOString(), course: appData.courseInfo?.name || 'ป.จว. รุ่นที่ 1', data: appData };
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+            a.download = `backup_lms_pjw1_${getTodayISO()}.json`;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+            showToast('ดาวน์โหลดไฟล์สำรองแล้ว — เก็บไฟล์ไว้ในที่ปลอดภัย');
+        };
+
         window.restoreBackupJson = function() {
             if (currentSession?.role !== 'admin') return;
             try {
                 const parsed = JSON.parse(document.getElementById('backup-json-box')?.value || '');
                 const data = parsed && parsed.data ? parsed.data : parsed;
                 if (!data || !Array.isArray(data.students) || !Array.isArray(data.sessions)) throw new Error('bad');
+                // ยืนยัน 2 ครั้ง (เอกสาร 11.12.69): การกู้คืนเขียนทับข้อมูลปัจจุบันทั้งหมด
+                if (!confirm(`ยืนยันครั้งที่ 1/2: กู้คืนข้อมูลจากไฟล์สำรอง${parsed.exportedAt ? ` (สำรองเมื่อ ${new Date(parsed.exportedAt).toLocaleString('th-TH')})` : ''}?\nข้อมูลปัจจุบันจะถูกแทนที่ทั้งหมด`)) return;
+                if (!confirm('ยืนยันครั้งที่ 2/2: แน่ใจหรือไม่? การกู้คืนย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลดไฟล์สำรองปัจจุบันเก็บไว้ก่อน)')) return;
                 appData = data;
                 practiceLoadedFor = null;
                 saveAppData(appData);
@@ -1366,6 +1381,8 @@
         };
 
         window.saveReplayLinkEntry = function(replayId) {
+            const r0 = currentSession?.role;
+            if (!(r0 === 'admin' || r0 === 'ta' || isSanghaUser())) return;
             const urlVal = (document.getElementById(`replay-url-${replayId}`)?.value || '').trim();
             const noteVal = (document.getElementById(`replay-note-${replayId}`)?.value || '').trim();
             const item = (appData.replays || []).find(r => r.id === replayId);
@@ -1431,7 +1448,7 @@
         function renderReplayArchiveTab() {
             const replays = ensureDefaultReplays(appData);
             const role = currentSession?.role || 'student';
-            const canUploadReplay = role === 'admin' || role === 'ta';
+            const canUploadReplay = role === 'admin' || role === 'ta' || (isSanghaUser() && serverVersion !== null && serverVersion >= SANGHA_REPLAY_VERSION);
 
             return `
             <div class="bg-white p-5 sm:p-6 rounded-2xl border border-cream-200 space-y-4 text-xs overflow-hidden">
@@ -1477,10 +1494,10 @@
 
                             ${canUploadReplay ? `
                                 <div class="pt-2.5 border-t border-cream-200/80 grid grid-cols-1 lg:grid-cols-12 gap-2 items-center">
-                                    <label class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-300 text-cyan-950 font-bold cursor-pointer text-center transition">
+${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-50 border border-cyan-200 text-cyan-950 font-semibold">🔗 วางลิงก์ YouTube / Google Drive ของคาบนี้</div>' : `                                    <label class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-50 hover:bg-cyan-100 border border-cyan-300 text-cyan-950 font-bold cursor-pointer text-center transition">
                                         📤 Upload คลิป (ดูได้เฉพาะเครื่องนี้ชั่วคราว)
                                         <input type="file" accept="video/*" onchange="handleReplayFileUpload(event, '${escapeHTML(r.id)}')" class="hidden">
-                                    </label>
+                                    </label>`}
                                     <input id="replay-url-${escapeHTML(r.id)}" type="text" value="${isBlobVideo ? '' : escapeHTML(r.url || '')}" placeholder="หรือวางลิงก์ YouTube / Google Drive..." class="lg:col-span-4 px-3 py-2 rounded-xl border border-cream-200 bg-white">
                                     <input id="replay-note-${escapeHTML(r.id)}" type="text" value="${escapeHTML(r.notes || '')}" placeholder="หมายเหตุคาบเรียน..." class="lg:col-span-2 px-3 py-2 rounded-xl border border-cream-200 bg-white">
                                     <button type="button" onclick="saveReplayLinkEntry('${escapeHTML(r.id)}')" class="lg:col-span-2 px-3 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">บันทึกลิงก์</button>
@@ -4078,12 +4095,16 @@
             return `<div class="flex flex-wrap gap-2">${SUBJECTS.map(s => `<button type="button" onclick="sanghaSubject='${s.code}'; sanghaHwOpen=''; renderApp();" class="px-3.5 py-2 rounded-xl font-bold border ${sanghaSubject === s.code ? 'bg-amber-600 text-white border-amber-700' : 'bg-white text-earth-800 border-cream-200 hover:bg-cream-100'}">${escapeHTML(s.code)} <span class="font-normal hidden sm:inline">${escapeHTML(s.name)}</span></button>`).join('')}</div>`;
         }
 
+        const SANGHA_REPLAY_VERSION = '2026-12-11c';
         function renderSanghaTab() {
             if (!materialsServerReady()) {
                 return `<div class="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 text-xs font-semibold">หน้าที่สังฆมิตตาจะใช้ได้เมื่อผู้ดูแลระบบอัปเดต Apps Script เป็นเวอร์ชัน ${MATERIALS_SERVER_VERSION}</div>`;
             }
-            const tabs = [['att', '✅ เช็กชื่อนักศึกษา'], ['hw', '📋 ติดตามการส่งการบ้าน'], ['asg', '📝 เพิ่ม / แก้ไขการบ้าน'], ['docs', '📚 คลังเอกสาร']];
+            const tabs = [['att', '✅ เช็กชื่อนักศึกษา'], ['hw', '📋 ติดตามการส่งการบ้าน'], ['asg', '📝 เพิ่ม / แก้ไขการบ้าน'], ['docs', '📚 คลังเอกสาร'], ['replays', '🎬 คลิปดูย้อนหลัง']];
             const body = sanghaSub === 'hw' ? renderSanghaHomework() : sanghaSub === 'asg' ? renderSanghaAssignments()
+                : sanghaSub === 'replays' ? (serverVersion !== null && serverVersion >= SANGHA_REPLAY_VERSION
+                    ? `<div class="space-y-3"><p class="text-gray-700">วางลิงก์คลิป YouTube / Google Drive ของแต่ละคาบ แล้วกด "บันทึกลิงก์" — เพื่อนทุกคนดูได้ที่ปุ่ม 🎬 คลิปย้อนหลัง ด้านบน (ไฟล์คลิปควรอัปโหลดขึ้น YouTube หรือ Google Drive ก่อน แล้วนำลิงก์มาวาง)</p>${renderReplayArchiveTab()}</div>`
+                    : '<div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 font-semibold">ยังใช้ส่วนนี้ไม่ได้ — รอผู้ดูแลระบบอัปเดตเซิร์ฟเวอร์ (Lms.gs 2026-12-11c)</div>')
                 : sanghaSub === 'docs' ? `<div class="space-y-3"><p class="text-gray-700">สังฆมิตตาเพิ่มและแก้ไขเอกสารได้ทุกหมวด ลบได้เฉพาะเอกสารที่ตนเพิ่ม</p><button type="button" onclick="goTab('materials')" class="px-5 py-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white font-bold">เปิดคลังเอกสารประกอบการสอน</button></div>`
                 : renderSanghaAttendance();
             return `
@@ -4749,7 +4770,7 @@
                 { id: 'students', label: role === 'student' ? '5. ข้อมูลทะเบียนของฉัน' : `5. ทะเบียนนักศึกษา (${(appData.students || []).length})`, activeCls: 'bg-earth-800 text-white shadow-sm', idleCls: 'bg-cream-100 text-earth-800 border border-cream-200 hover:bg-cream-200' }
             ];
             if (role === 'admin') {
-                navItems.push({ id: 'admin_panel', label: '6. จัดการระบบ (Admin)', activeCls: 'bg-earth-700 text-white shadow-sm', idleCls: 'bg-cream-100 text-earth-800 border border-cream-200 hover:bg-cream-200' });
+                navItems.push({ id: 'admin_panel', label: '6. การจัดการระบบ', activeCls: 'bg-earth-700 text-white shadow-sm', idleCls: 'bg-cream-100 text-earth-800 border border-cream-200 hover:bg-cream-200' });
             }
             if (canViewTeaching()) {
                 navItems.push({ id: 'teaching', label: role === 'ta' ? '6. การบ้านนักศึกษา (TA)' : `${role === 'admin' ? '7' : '6'}. งานสอน (อาจารย์)`, activeCls: 'bg-amber-700 text-white shadow-sm', idleCls: 'bg-amber-50 text-amber-950 border border-amber-200 hover:bg-amber-100' });
@@ -5325,7 +5346,7 @@
                 <div class="space-y-5">
                     <div class="bg-white p-6 rounded-2xl border-2 border-sage-200 space-y-4 text-xs">
                         <div class="border-b border-cream-200 pb-3">
-                            <h2 class="text-lg font-bold text-earth-800">แผงควบคุมผู้ดูแลระบบหลักสูตร (Admin เท่านั้น)</h2>
+                            <h2 class="text-lg font-bold text-earth-800">การจัดการระบบ (Admin เท่านั้น)</h2>
                             <p class="text-gray-500">สำรองข้อมูลระบบ (.json) และล้างข้อมูลทดลองใช้งานอย่างปลอดภัย (ยืนยัน 2 ชั้น + รหัสผ่าน)</p>
                         </div>
 
@@ -5355,9 +5376,14 @@
                                     <div class="font-bold text-sm text-sage-900">1. สำรองข้อมูลทั้งระบบ (.JSON)</div>
                                     <p class="text-gray-700 mt-1">ดาวน์โหลดข้อมูลรายชื่อนักศึกษา การเช็กชื่อ บันทึกการปรึกษา และลิงก์วิดีโอเก็บไว้เป็นไฟล์สำรอง</p>
                                 </div>
-                                <button type="button" onclick="exportBackupJson()" class="w-full py-2.5 px-4 rounded-xl bg-sage-700 hover:bg-sage-800 text-white font-bold shadow-sm transition">
-                                    📥 สำรอง / กู้คืนข้อมูล (.json)
-                                </button>
+                                <div class="flex flex-col gap-2">
+                                    <button type="button" onclick="downloadBackupFile()" class="w-full py-2.5 px-4 rounded-xl bg-sage-700 hover:bg-sage-800 text-white font-bold shadow-sm transition">
+                                        💾 ดาวน์โหลดไฟล์สำรอง (.json)
+                                    </button>
+                                    <button type="button" onclick="exportBackupJson()" class="w-full py-2 px-4 rounded-xl bg-white hover:bg-sage-100 text-sage-900 border border-sage-300 font-bold transition">
+                                        📋 คัดลอก / กู้คืนข้อมูล (กู้คืนต้องยืนยัน 2 ครั้ง)
+                                    </button>
+                                </div>
                             </div>
 
                             <div class="p-4 rounded-2xl bg-red-50/70 border border-red-200 space-y-2 flex flex-col justify-between">
@@ -5373,6 +5399,21 @@
                                         ⚠️ รีเซ็ตข้อมูลตั้งต้นทั้งหมด (ยืนยัน 2 ชั้น)
                                     </button>
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-white p-6 rounded-2xl border-2 border-sage-200 space-y-3 text-xs">
+                        <div class="font-bold text-sm text-earth-800">3. แก้ไขรหัสผ่านและอีเมล</div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <div class="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-2">
+                                <div class="font-bold text-earth-800">🔐 บัญชีผู้ดูแลระบบ (ของฉัน)</div>
+                                <div class="text-gray-700">ชื่อผู้ใช้: <code>${escapeHTML(appData.adminAuth?.username || 'admin')}</code> • อีเมลกู้รหัสผ่าน: <b>${escapeHTML(appData.myEmail || 'ยังไม่ได้ลงทะเบียน')}</b></div>
+                                <button type="button" onclick="openChangePasswordModal()" class="px-4 py-2.5 rounded-xl bg-earth-800 hover:bg-earth-700 text-white font-bold">แก้ไขรหัสผ่าน / อีเมลของฉัน</button>
+                            </div>
+                            <div class="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-2">
+                                <div class="font-bold text-earth-800">👥 อาจารย์ • TA • นักศึกษา</div>
+                                <div class="text-gray-700">แก้ไขรหัสผ่านและอีเมลกู้รหัสผ่านของผู้ใช้แต่ละคนได้ในส่วนด้านล่าง (อาจารย์ = ข้อ 1 • TA = ข้อ 2 • นักศึกษา = ข้อ 3 พิมพ์ค้นหารหัสหรือชื่อ)</div>
+                                <button type="button" onclick="document.getElementById('pw-lookup-search')?.scrollIntoView({behavior:'smooth', block:'center'})" class="px-4 py-2.5 rounded-xl bg-white border border-earth-800 text-earth-800 font-bold">ไปที่รายชื่อผู้ใช้ ↓</button>
                             </div>
                         </div>
                     </div>
