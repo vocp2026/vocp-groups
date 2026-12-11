@@ -5603,7 +5603,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         </div>
                     </div>
                     <nav class="bg-white/95 backdrop-blur border-t border-cream-200">
-                        <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2 sm:py-2.5 grid grid-cols-2 sm:flex sm:items-center gap-1.5 sm:gap-2 sm:overflow-x-auto text-xs font-bold">
+                        <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2 sm:py-2.5 grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2 text-xs font-bold">
                             ${navItems.map(item => `
                                 <button type="button" onclick="goTab('${item.id}')" class="px-2.5 sm:px-4 py-2 rounded-xl text-left sm:whitespace-nowrap leading-tight transition ${currentTab === item.id ? item.activeCls : item.idleCls}">
                                     ${item.label}
