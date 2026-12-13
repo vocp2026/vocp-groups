@@ -38,6 +38,9 @@ const LMS_COLL = {
   // คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569) — ไฟล์เก็บใน Google Drive โฟลเดอร์ "LMS เอกสารประกอบการสอน" · แท็บนี้เก็บรายการและลิงก์
   materials: { sheet: 'LMS เอกสารประกอบการสอน', cols: ['subject', 'session', 'title', 'kind', 'url', 'fileName', 'addedBy', 'addedAt'],
     sheetEditable: ['session', 'title', 'url'] },
+  // ฝึกให้การปรึกษา (เอกสาร 14/12/2569)
+  counselTopics: { sheet: 'LMS หัวข้อฝึกปรึกษา', cols: ['order', 'title', 'stageId', 'status', 'minCount', 'dueDate'], sheetEditable: [] },
+  counselProgress: { sheet: 'LMS ความก้าวหน้าปรึกษา', cols: ['level', 'records', 'minutes'], sheetEditable: [] },
 };
 
 /** คลังเอกสาร: บทบาทที่เพิ่ม/ลบเอกสารได้ (อาจารย์เฉพาะรายวิชาของตน · Admin ทุกหมวด) — เพิ่ม 'ta' ได้ถ้าต้องการ */
@@ -59,6 +62,8 @@ function lmsIsSangha_(s) { return !!(s && s.role === 'student' && s.sangha); }
 
 /** บทบาทที่ให้คะแนน/สั่งการบ้าน และบทบาทที่เช็กชื่อนักศึกษาได้ (เพิ่ม 'ta' ได้ถ้าต้องการ) */
 const LMS_GRADER_ROLES = ['teacher', 'admin'];
+/** บทบาทที่อ่านและตรวจการบ้านฝึกให้การปรึกษาได้ (TA เพิ่มตามคำขอ 14/12/2569) */
+const LMS_COUNSEL_REVIEWERS = ['teacher', 'ta', 'admin'];
 const LMS_ATTENDANCE_ROLES = ['teacher', 'admin'];
 
 /**
@@ -244,6 +249,9 @@ function lmsHandle_(body) {
     case 'lmsReset': return withLock_(() => lmsClear_(user, body.adminPassword, true));
     case 'lmsUploadMaterial': return lmsUploadMaterial_(user, body);
     case 'lmsSanghaAttendance': return withLock_(() => lmsSanghaAttendance_(user, body));
+    case 'lmsCounselSave': return withLock_(() => lmsCounselSave_(user, body));
+    case 'lmsCounselDelete': return withLock_(() => lmsCounselDelete_(user, body));
+    case 'lmsCounselUpload': return lmsCounselUpload_(user, body);
     case 'lmsSetClassTimes': return withLock_(() => lmsSetClassTimes_(user, body));
     default: throw new Error('ไม่รู้จัก action: ' + body.action);
   }
@@ -251,7 +259,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-13';
+const LMS_VERSION = '2026-12-14';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -351,9 +359,16 @@ function lmsData_(s) {
       : { id: x.id, username: x.username, displayName: x.displayName });
   const adminRow = staff.find(x => x.role === 'admin') || {};
   const filterKeys = (m, keep) => Object.keys(m).filter(keep).reduce((o, k) => (o[k] = m[k], o), {});
+  // บันทึกการปรึกษารายบุคคล: เฉพาะเจ้าของ และผู้ตรวจ (อาจารย์ TA Admin) — สังฆมิตตาเห็นเฉพาะสถานะการส่ง
+  const seeLogs = LMS_COUNSEL_REVIEWERS.indexOf(s.role) >= 0;
+  const logsMap = lmsRead_('logs').map;
+  const counsel = lmsCounselData_(s, logsMap, students);
 
   return {
     data: {
+      counselTopics: counsel.topics,
+      counselConfig: counsel.config,
+      counselProgress: counsel.progress,
       courseInfo: settings.courseInfo,
       postAssessmentLocked: settings.postAssessmentLocked,
       practiceLinks: settings.practiceLinks,
@@ -367,7 +382,7 @@ function lmsData_(s) {
       sessions: lmsValues_(lmsRead_('sessions').map).sort(byDate),
       replays: lmsValues_(lmsRead_('replays').map).sort(byDate),
       attendance: isStaff ? att : filterKeys(att, k => k.indexOf(uid + '_') === 0),
-      logs: lmsValues_(lmsRead_('logs').map).filter(l => isStaff || l.studentId === uid).sort((a, b) => logNum(b) - logNum(a)),
+      logs: lmsValues_(logsMap).filter(l => seeLogs || l.studentId === uid).sort((a, b) => logNum(b) - logNum(a)),
       selfAssessments: isStaff ? assess : filterKeys(assess, k => k === uid),
       // บุคลากรเห็นบันทึกปฏิบัติธรรมของนักศึกษาทุกคน (เพื่อตรวจ) · นักศึกษาเห็นของตนเอง
       practiceByUser: isStaff ? practice : filterKeys(practice, k => k === uid),
@@ -377,7 +392,7 @@ function lmsData_(s) {
       submissions: isStaff ? lmsRead_('submissions').map : filterKeys(lmsRead_('submissions').map, k => lmsSubStudent_(k) === uid),
       reviews: isStaff ? lmsRead_('reviews').map : filterKeys(lmsRead_('reviews').map, k => k.indexOf(uid + '_') === 0),
       // สังฆมิตตา: รายชื่อเพื่อน เวลาเข้า-ออก และสถานะการส่งการบ้าน (ไม่มีข้อมูลใบสมัคร เนื้อหางาน หรือคะแนน)
-      sangha: lmsIsSangha_(s) ? lmsSanghaData_(students, att) : null,
+      sangha: lmsIsSangha_(s) ? Object.assign(lmsSanghaData_(students, att), { counsel: lmsCounselFollowUp_(logsMap, students) }) : null,
       // คลังเอกสาร: ทุกบทบาทเห็นทุกรายการ (ไม่ส่ง fileId ให้หน้าเว็บ)
       materials: lmsValues_(lmsRead_('materials').map).map(m => omit(m, 'fileId'))
         .sort((a, b) => String(a.subject || '').localeCompare(String(b.subject || '')) || String(b.addedAt || '').localeCompare(String(a.addedAt || ''))),
@@ -554,6 +569,7 @@ function lmsSave_(s, changes, restore) {
             if (key === 'courseInfo') return put('settings', 'courseInfo', val || {});
             if (key === 'postAssessmentLocked') return put('settings', 'postAssessmentLocked', { value: !!(val && val.value) });
             if (key === 'practiceLinks') return put('settings', 'practiceLinks', lmsPracticeLinks_(val));
+            if (key === 'counselConfig') return put('settings', 'counselConfig', lmsCounselConfig_(val));
             return skip(clientColl, key);
 
           case 'replays': {
@@ -683,11 +699,20 @@ function lmsSave_(s, changes, restore) {
           }
 
           case 'reviews': {
-            if (LMS_GRADER_ROLES.indexOf(s.role) < 0) return skip(clientColl, key);
+            // TA บันทึกได้เฉพาะผลตรวจการบ้านฝึกให้การปรึกษา (_ct_) · ลบผลตรวจไม่ได้
+            if (LMS_GRADER_ROLES.indexOf(s.role) < 0 && !(LMS_COUNSEL_REVIEWERS.indexOf(s.role) >= 0 && key.indexOf('_ct_') > 0 && !isDel)) return skip(clientColl, key);
             // คะแนนรายวิชา (key = <studentId>_จว 00x_<kind>) ผูกกับวิชาของอาจารย์
             const subjInKey = (lmsArabic_(key).match(/_(จว \d{3})_/) || [])[1];
             if (subjInKey && !lmsCanSubject_(s, subjInKey)) return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
             if (isDel) return put('reviews', key, null);
+            if (key.indexOf('_ct_') > 0) {
+              // ผลตรวจการบ้านฝึกปรึกษารายชุด: ผ่าน / ขอให้ปรับปรุง
+              if (['passed', 'revise'].indexOf(val.status) < 0) return skip(clientColl, key, 'สถานะไม่ถูกต้อง');
+              const i = key.indexOf('_ct_'), rsid = key.slice(0, i), tid = key.slice(i + 4);
+              if (!lmsValues_(cur('logs')).some(l => l.studentId === rsid && l.topicId === tid)) return skip(clientColl, key, 'ยังไม่มีบันทึกในชุดนี้');
+              return put('reviews', key, { studentId: rsid, subject: '', kind: 'การบ้านฝึกปรึกษา', topicId: tid, status: val.status,
+                score: /^[1-3]$/.test(String(val.score)) ? String(val.score) : '', maxScore: '3', comment: lmsCut_(val.comment, 4000), by: s.displayName, at: new Date().toISOString() });
+            }
             return put('reviews', key, Object.assign({}, val, { by: s.displayName, at: new Date().toISOString() }));
           }
 
@@ -707,17 +732,23 @@ function lmsSave_(s, changes, restore) {
           case 'logs': {
             if (isDel) return isAdmin ? put('logs', key, null) : skip(clientColl, key);
             const old = cur('logs')[key];
-            if (isAdmin) return put('logs', key, Object.assign({}, val, { id: key }));
+            // Admin เขียนทั้งรายการได้เฉพาะตอน Restore/เพิ่มใหม่ · ปกติบันทึกเฉพาะ comment/ผลประเมิน/Emoji เพื่อไม่ทับสิ่งที่นักศึกษาเพิ่งแก้
+            if (isAdmin && (restore || !old)) return put('logs', key, Object.assign({}, val, { id: key }));
             if (s.role === 'student') {
               if (old && old.studentId !== uid) return skip(clientColl, key);
+              // เนื้อหาบันทึกแก้ผ่าน lmsCounselSave_ เท่านั้น (ตรวจหัวข้อ เวลา และสิทธิ์) — ทางนี้ใช้ส่ง Emoji กลับ
+              if (old) return put('logs', key, Object.assign({}, old, { studentEmoji: lmsEmoji_(val.studentEmoji) }));
               const me = cur('students')[uid] || {};
-              return put('logs', key, Object.assign({}, val, { id: key, studentId: uid, studentCode: me.code || val.studentCode, studentName: me.name || val.studentName,
-                instructorFeedback: old ? (old.instructorFeedback || '') : '',
-                teacherEmoji: old ? old.teacherEmoji : undefined, teacherEmojiBy: old ? old.teacherEmojiBy : undefined,
-                studentEmoji: lmsEmoji_(val.studentEmoji),
-                subject: old ? old.subject : undefined, score: old ? old.score : undefined, maxScore: old ? old.maxScore : undefined,
-                reviewedBy: old ? old.reviewedBy : undefined, reviewedAt: old ? old.reviewedAt : undefined }));
+              const legacy = {};
+              ['date', 'counselingDuration', 'counselingHours', 'counselingMinutes', 'counselingMode', 'conversationWith', 'selfObsBefore', 'selfObsDuring', 'selfObsAfter', 'strengthWell', 'areaImprove', 'counselingNote']
+                .forEach(f => { if (val[f] !== undefined) legacy[f] = typeof val[f] === 'number' ? val[f] : lmsCut_(val[f], 6000); });
+              return put('logs', key, Object.assign(legacy, { id: key, studentId: uid, studentCode: me.code || '', studentName: me.name || '', instructorFeedback: '', createdAt: new Date().toISOString() }));
             }
+            // TA: เขียน Comment และส่ง Emoji ได้ · แก้คะแนนรายบันทึกที่นำไปรวมรายวิชาไม่ได้
+            if (s.role === 'ta' && old) return put('logs', key, Object.assign({}, old,
+              String(val.instructorFeedback || '') !== String(old.instructorFeedback || '') ? { instructorFeedback: lmsCut_(val.instructorFeedback, 4000), reviewedBy: s.displayName, reviewedAt: new Date().toISOString() } : {},
+              String(val.teacherEmoji || '') !== String(old.teacherEmoji || '') ? { teacherEmoji: lmsEmoji_(val.teacherEmoji), teacherEmojiBy: s.displayName } : {}));
+            if (LMS_GRADER_ROLES.indexOf(s.role) < 0) return skip(clientColl, key);
             if (!old) return put('logs', key, Object.assign({}, val, { id: key, instructorFeedback: s.role === 'teacher' ? (val.instructorFeedback || '') : '' }));
             if (LMS_GRADER_ROLES.indexOf(s.role) >= 0 && String(val.subject || old.subject || '') && !lmsCanSubject_(s, String(val.subject || old.subject)))
               return skip(clientColl, key, 'ไม่ใช่รายวิชาของท่าน');
@@ -729,6 +760,16 @@ function lmsSave_(s, changes, restore) {
               reviewedBy: s.displayName, reviewedAt: new Date().toISOString() },
               String(val.teacherEmoji || '') !== String(old.teacherEmoji || '') ? { teacherEmoji: lmsEmoji_(val.teacherEmoji), teacherEmojiBy: s.displayName } : {}));
             return skip(clientColl, key);
+          }
+
+          case 'counselTopics': {
+            if (!isAdmin) return skip(clientColl, key);
+            const isDefault = LMS_COUNSEL_DEFAULT_TOPICS.some(t => t.id === key);
+            if (isDel) {
+              if (lmsValues_(cur('logs')).some(l => l.topicId === key)) return skip(clientColl, key, 'มีผู้บันทึกแล้ว ให้ปิดหรือเก็บเข้าคลังแทน');
+              return put('counselTopics', key, isDefault ? { id: key, deleted: true } : null);
+            }
+            return put('counselTopics', key, lmsCounselTopicClean_(val, cur('counselTopics')[key] || LMS_COUNSEL_DEFAULT_TOPICS.find(t => t.id === key), key));
           }
 
           case 'materials': {
@@ -827,9 +868,8 @@ function lmsMaterialText_(v) {
   };
 }
 
-/** อัปโหลดไฟล์ (base64) ลงโฟลเดอร์คลังเอกสาร ตั้งค่า "ทุกคนที่มีลิงก์ดูได้" แล้วบันทึกรายการ */
-function lmsUploadMaterial_(s, body) {
-  if (!lmsCanMaterial_(s, body.subject)) throw new Error('บัญชีนี้เพิ่มเอกสารในหมวด ' + (body.subject || '-') + ' ไม่ได้');
+/** บันทึกไฟล์ลง Google Drive (เปิดดูได้ด้วยลิงก์) */
+function lmsDriveSave_(body) {
   const data = String(body.dataBase64 || '');
   if (!data) throw new Error('ไม่พบไฟล์');
   const bytes = Utilities.base64Decode(data);
@@ -843,8 +883,15 @@ function lmsUploadMaterial_(s, body) {
   }
   try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); }
   catch (e) { try { file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW); } catch (e2) { /* ใช้สิทธิ์ของโฟลเดอร์ */ } }
+  return { id: file.getId(), name: name, size: bytes.length };
+}
+
+/** อัปโหลดไฟล์ (base64) ลงโฟลเดอร์คลังเอกสาร ตั้งค่า "ทุกคนที่มีลิงก์ดูได้" แล้วบันทึกรายการ */
+function lmsUploadMaterial_(s, body) {
+  if (!lmsCanMaterial_(s, body.subject)) throw new Error('บัญชีนี้เพิ่มเอกสารในหมวด ' + (body.subject || '-') + ' ไม่ได้');
+  const saved = lmsDriveSave_(body), name = saved.name, bytes = { length: saved.size };
   const id = 'MAT-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
-  const fid = file.getId();
+  const fid = saved.id;
   const item = Object.assign({ id: id, kind: 'file', subject: String(body.subject), fileId: fid, fileName: name,
     fileSize: (bytes.length / 1048576).toFixed(1) + ' MB',
     url: 'https://drive.google.com/file/d/' + fid + '/view',
@@ -962,6 +1009,317 @@ function lmsSetClassTimes_(s, body) {
   return { ok: true, changed: changed, kept: kept, denied: denied, records: sangha ? lmsSanghaData_([], records).attendance : records };
 }
 
+/* ═════════════════════════ ฝึกให้การปรึกษา: ต้นไม้แห่งการรับฟัง (เอกสาร 14/12/2569) ═════════════════════════
+ * หัวข้อ/การบ้าน  แท็บ "LMS หัวข้อฝึกปรึกษา" (Admin จัดการในหน้าเว็บ) — 3 ชุดแรกอยู่ใน LMS_COUNSEL_DEFAULT_TOPICS จนกว่า Admin จะแก้ไข
+ * บันทึกการฝึก    แท็บ "LMS บันทึกการปรึกษา" เดิม (เพิ่มข้อมูลในคอลัมน์ json) — บันทึกเดิมที่ไม่มีหัวข้อยังอยู่ครบ
+ * ความสำเร็จ      แท็บ "LMS ความก้าวหน้าปรึกษา" — เก็บเกณฑ์ ณ วันที่ผ่าน เพื่อไม่ให้ต้นไม้ถอยระดับหรือรางวัลหายเมื่อเพิ่มงาน/แก้เกณฑ์ภายหลัง
+ * สิทธิ์          นักศึกษา: ของตนเอง · อาจารย์/Admin: ทุกคน · TA และสังฆมิตตา: ไม่เห็นบันทึกการปรึกษาของผู้อื่น
+ */
+const LMS_COUNSEL_MODES = ['แบบสังเกต (Observation)', 'การปรึกษาในชีวิตประจำวัน (Everyday Counseling)', 'การปรึกษาแบบมีรูปแบบ (Structured Counseling)'];
+const LMS_COUNSEL_CORE = ['CT-1', 'CT-2', 'CT-3'];
+const LMS_COUNSEL_DEFAULT_CONFIG = {
+  stages: [
+    { id: 'S1', name: 'สังเกตตนเอง', note: 'ช่วงเตรียมความพร้อม', color: 'green', icon: 'sprout', open: true },
+    { id: 'S2', name: 'เป็นที่ว่าง', note: '', color: 'purple', icon: 'butterfly', open: true },
+    { id: 'S3', name: 'เชื่อม', note: '', color: 'yellow', icon: 'heartbranch', open: true },
+    { id: 'S4', name: 'น่าจะ', note: '', color: 'orange', icon: 'blossom', open: false },
+    { id: 'S5', name: 'จริง', note: '', color: 'blue', icon: 'fruit', open: false },
+    { id: 'S6', name: 'บูรณาการ', note: '', color: 'pink', icon: 'hearttree', open: false },
+  ],
+  hourGoal: 0,
+  badges: [
+    { id: 'B-FIRST', type: 'first', name: 'เมล็ดพันธุ์แห่งการรู้ตน', color: 'green', icon: 'seed', on: true },
+    { id: 'B-CORE', type: 'topics', topics: LMS_COUNSEL_CORE, name: 'ต้นไม้แห่งการรับฟัง', color: 'mint', icon: 'hearttree', on: true },
+    { id: 'B-H1', type: 'hours', hours: 10, name: 'ดอกไม้แห่งความเพียร', color: 'orange', icon: 'blossom', on: true },
+    { id: 'B-H2', type: 'hours', hours: 25, name: 'ประกายแห่งการเรียนรู้', color: 'yellow', icon: 'star', on: true },
+    { id: 'B-H3', type: 'hours', hours: 50, name: 'สายธารแห่งการฝึกฝน', color: 'blue', icon: 'drop', on: true },
+  ],
+};
+const LMS_COUNSEL_DEFAULT_TOPICS = (() => {
+  const long = (id, sec, label) => ({ id: id, sec: sec, type: 'long', label: label, required: true, options: [], other: false });
+  const multi = (id, sec, label, options) => ({ id: id, sec: sec, type: 'multi', label: label, required: true, options: options, other: true });
+  const base = { status: 'published', phase: 'ช่วงที่ 1', minHours: 0, countHours: true, notify: true, openDate: '', dueDate: '', docs: [], publishedAt: '2026-12-14T00:00:00.000Z' };
+  return [
+    Object.assign({}, base, { id: 'CT-1', order: 1, title: 'สังเกตตนเองในการสนทนา', stageId: 'S1', color: 'green', icon: 'sprout', mode: LMS_COUNSEL_MODES[0], minCount: 3, goalCount: 5,
+      objective: 'รู้ทันกาย ความคิด และอารมณ์ของตนเองขณะสนทนา', description: 'เลือกบทสนทนาตามธรรมชาติ 3–5 สถานการณ์ ครบขั้นต่ำที่ 3', method: 'สังเกตตนเองก่อน ระหว่าง และหลังการสนทนาตามที่เป็นจริง',
+      doneMsg: 'เมล็ดพันธุ์แห่งการรู้ตนเริ่มงอกงามแล้ว', badgeName: 'ผู้เริ่มต้นสังเกต', questions: [
+        long('q1', 'before', 'กาย ความคิด อารมณ์ และความพร้อมในการรับฟังของฉันเป็นอย่างไร'),
+        long('q2', 'during', 'ฉันสังเกตเห็นอะไรในลมหายใจ ร่างกาย ความคิด อารมณ์ และการตัดสินของตนเอง ฉันฟังและตอบสนองอย่างไร'),
+        long('q3', 'after', 'ฉันรู้สึกอย่างไร ได้เรียนรู้อะไรเกี่ยวกับตนเอง และอยากปรับวิธีฟังหรือพูดอย่างไร')] }),
+    Object.assign({}, base, { id: 'CT-2', order: 2, title: 'สังเกตความว่างและไม่ว่างขณะฟัง', stageId: 'S2', color: 'purple', icon: 'butterfly', mode: LMS_COUNSEL_MODES[0], minCount: 3, goalCount: 5,
+      objective: 'เห็นสิ่งที่อยู่ในใจขณะรับฟัง และกลับมารับฟังได้อีกครั้ง', description: 'ฝึก 3–5 สถานการณ์ ครบขั้นต่ำที่ 3', method: 'สังเกตว่าขณะใดใจว่างหรือไม่ว่าง โดยไม่ตัดสินตนเอง',
+      doneMsg: 'เมื่อเราเห็นสิ่งที่อยู่ในใจ เราก็เริ่มมีพื้นที่สำหรับรับฟังผู้อื่น', badgeName: 'พื้นที่แห่งการรับฟัง', questions: [
+        long('q1', 'before', 'ฉันพร้อมทั้งกายและใจเพียงใด มีอะไรค้างอยู่ในใจหรือไม่'),
+        long('q2', 'during', 'ขณะใดใจว่างหรือไม่ว่าง มีความคิด อารมณ์ หรือการตัดสินอะไรเกิดขึ้น'),
+        multi('q3', 'during', 'ขณะรับฟัง ใจของฉันเป็นอย่างไร', ['พร้อมรับฟัง', 'ใจลอยไปเรื่องอื่น', 'กำลังคิดหาคำตอบ', 'อยากแนะนำหรือแก้ปัญหา', 'มีความคิดตัดสิน', 'นำประสบการณ์ตนเองมาเปรียบเทียบ', 'คาดหวังต่ออีกฝ่าย', 'มีอารมณ์ร่วมจนฟังได้ยาก', 'รู้ตัวและกลับมารับฟังได้']),
+        long('q4', 'after', 'ฉันเรียนรู้อะไรเกี่ยวกับตนเอง อะไรช่วยให้กลับมารับฟังได้อีกครั้ง')] }),
+    Object.assign({}, base, { id: 'CT-3', order: 3, title: 'ฝึกการเชื่อมสมานในการสนทนา', stageId: 'S3', color: 'yellow', icon: 'heartbranch', mode: LMS_COUNSEL_MODES[1], minCount: 3, goalCount: 3,
+      objective: 'เปิดพื้นที่ในใจเพื่อรับฟังและเชื่อมกับผู้อื่น', description: 'ฝึก 3 บทสนทนาทั่วไปกับผู้ที่ยินยอมพูดคุย', method: 'เตรียมกายและใจ ตั้งเจตนารับฟัง และวางคำตอบของตนเองไว้ก่อน',
+      doneMsg: 'ขอบคุณที่เปิดพื้นที่ในใจ เพื่อรับฟังและเข้าใจผู้อื่น', badgeName: 'ก้าวแรกแห่งการเชื่อมใจ', questions: [
+        long('q1', 'before', 'ฉันเตรียมกายและใจ ตั้งเจตนารับฟัง และวางคำตอบของตนเองไว้อย่างไร'),
+        long('q2', 'during', 'ฉันฟังคำพูดและความรู้สึกของอีกฝ่ายอย่างไร เห็นอะไรในใจตนเอง'),
+        multi('q3', 'during', 'ทักษะที่ฝึก: การเตรียมใจและการฟัง', ['หยุดสังเกตกายและใจ', 'ตั้งเจตนารับฟัง', 'วางคำตอบไว้ก่อน', 'ฟังคำพูดและความรู้สึก', 'สังเกตใจตนเองขณะฟัง', 'ไม่รีบแนะนำ']),
+        Object.assign(multi('q4', 'during', 'ทักษะที่ฝึก: การอยู่กับคู่สนทนา', ['แสดงความใส่ใจผ่านภาษากาย', 'ฟังโดยไม่พูดแทรก', 'เปิดโอกาสให้อีกฝ่ายพูด', 'อยู่กับความเงียบได้', 'ไม่รีบตัดสิน']), { required: false }),
+        long('q5', 'after', 'ฉันรับรู้อะไรในใจ อะไรช่วยหรือขัดขวางการเชื่อม')] }),
+  ];
+})();
+
+function lmsToday_() { return Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'); }
+function lmsCut_(v, n) { return String(v == null ? '' : v).trim().slice(0, n || 300); }
+function lmsDateStr_(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : ''; }
+function lmsNum_(v, lo, hi) { const n = Number(v); return isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo; }
+
+/** หัวข้อทั้งหมด: ชุดเริ่มต้น + ที่ Admin แก้/เพิ่มในชีต (ชีตมาก่อน) */
+function lmsCounselTopics_() {
+  const saved = lmsRead_('counselTopics').map, out = {};
+  LMS_COUNSEL_DEFAULT_TOPICS.forEach(t => { out[t.id] = t; });
+  Object.keys(saved).forEach(k => { if (saved[k].deleted) delete out[k]; else out[k] = saved[k]; });
+  return lmsValues_(out).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || String(a.id).localeCompare(String(b.id)));
+}
+
+function lmsCounselConfig_(v) {
+  const d = LMS_COUNSEL_DEFAULT_CONFIG, o = v || {};
+  const stages = (Array.isArray(o.stages) && o.stages.length ? o.stages : d.stages).slice(0, 20).map((x, i) => ({
+    id: lmsCut_(x.id, 40).replace(/[^\w-]/g, '') || 'S' + (i + 1), name: lmsCut_(x.name, 80) || 'ขั้นที่ ' + (i + 1), note: lmsCut_(x.note, 200),
+    color: lmsCut_(x.color, 20), icon: lmsCut_(x.icon, 600), open: !!x.open }));
+  const badges = (Array.isArray(o.badges) ? o.badges : d.badges).slice(0, 40).map(x => ({
+    id: lmsCut_(x.id, 40).replace(/[^\w-]/g, '') || 'B-' + Math.floor(Math.random() * 1e9), type: ['first', 'topics', 'hours'].indexOf(x.type) >= 0 ? x.type : 'hours',
+    topics: (Array.isArray(x.topics) ? x.topics : []).map(t => lmsCut_(t, 60)).slice(0, 60), hours: lmsNum_(x.hours, 0, 10000),
+    name: lmsCut_(x.name, 100), color: lmsCut_(x.color, 20), icon: lmsCut_(x.icon, 600), on: x.on !== false }));
+  return { stages: stages, hourGoal: lmsNum_(o.hourGoal, 0, 10000), badges: badges };
+}
+
+function lmsCounselQuestion_(q, i) {
+  const types = ['short', 'long', 'multi', 'single', 'select', 'scale', 'datetime', 'duration'];
+  return { id: lmsCut_(q.id, 40).replace(/[^\w-]/g, '') || 'q' + (i + 1), sec: ['before', 'during', 'after', 'extra'].indexOf(q.sec) >= 0 ? q.sec : 'extra',
+    type: types.indexOf(q.type) >= 0 ? q.type : 'long', label: lmsCut_(q.label, 600), required: !!q.required,
+    options: (Array.isArray(q.options) ? q.options : []).map(x => lmsCut_(x, 200)).filter(String).slice(0, 40), other: !!q.other };
+}
+
+function lmsCounselTopicClean_(v, old, key) {
+  const status = ['draft', 'published', 'closed', 'archived'].indexOf(v.status) >= 0 ? v.status : 'draft';
+  const minCount = Math.round(lmsNum_(v.minCount, 1, 500));
+  const questions = (Array.isArray(v.questions) ? v.questions : []).slice(0, 60).map(lmsCounselQuestion_).filter(q => q.label);
+  const seen = {};
+  questions.forEach((q, i) => { while (seen[q.id]) q.id += 'x' + i; seen[q.id] = true; });
+  const t = { id: key, order: lmsNum_(v.order, 0, 9999), title: lmsCut_(v.title, 200), objective: lmsCut_(v.objective, 1500), description: lmsCut_(v.description, 3000), method: lmsCut_(v.method, 3000),
+    stageId: lmsCut_(v.stageId, 40), phase: lmsCut_(v.phase, 80) || 'ช่วงที่ 1', mode: LMS_COUNSEL_MODES.indexOf(v.mode) >= 0 ? v.mode : LMS_COUNSEL_MODES[0],
+    minCount: minCount, goalCount: Math.max(minCount, Math.round(lmsNum_(v.goalCount, 1, 500))), minHours: lmsNum_(v.minHours, 0, 1000), countHours: v.countHours !== false,
+    color: lmsCut_(v.color, 20) || 'green', icon: lmsCut_(v.icon, 600) || 'sprout', doneMsg: lmsCut_(v.doneMsg, 500), badgeName: lmsCut_(v.badgeName, 100),
+    openDate: lmsDateStr_(v.openDate), dueDate: lmsDateStr_(v.dueDate), status: status, notify: v.notify !== false,
+    docs: (Array.isArray(v.docs) ? v.docs : []).map(d => ({ title: lmsCut_(d && d.title, 200) || 'เอกสาร', url: lmsHttpsUrl_(d && d.url) })).filter(d => d.url).slice(0, 20),
+    questions: questions, createdAt: (old && old.createdAt) || new Date().toISOString(), updatedAt: new Date().toISOString() };
+  if (!t.title) throw new Error('กรุณาใส่ชื่อการบ้าน');
+  if (status === 'published' && !questions.length) throw new Error('ต้องมีคำถามอย่างน้อย 1 ข้อก่อนเผยแพร่');
+  t.publishedAt = (old && old.publishedAt) || (status === 'published' ? new Date().toISOString() : '');
+  return t;
+}
+
+/** นาทีของบันทึก (รองรับบันทึกเดิมที่พิมพ์เป็นข้อความ เช่น "30 นาที", "2 ชั่วโมง") — ตรงกับ logMinutes ในหน้าเว็บ */
+function lmsLogMinutes_(l) {
+  if (l.counselingHours != null || l.counselingMinutes != null) return (Number(l.counselingHours) || 0) * 60 + (Number(l.counselingMinutes) || 0);
+  const t = lmsArabic_(l.counselingDuration), h = t.match(/(\d+(?:\.\d+)?)\s*(ชั่วโมง|ชม)/), n = t.match(/(\d+)\s*(นาที|น\.)/);
+  return Math.round((h ? Number(h[1]) * 60 : 0) + (n ? Number(n[1]) : 0));
+}
+
+/**
+ * ความก้าวหน้าของนักศึกษาหนึ่งคน คำนวณจากบันทึกจริงทุกครั้ง
+ * stored = ผลที่เคยบันทึก: เมื่อผ่านแล้วใช้เกณฑ์ ณ วันที่ผ่าน จึงไม่หายไปเมื่อ Admin เพิ่มงานหรือเพิ่มเกณฑ์ (แต่คิดใหม่ถ้านักศึกษาลบบันทึก)
+ */
+function lmsCounselProgress_(logs, topics, cfg, stored, at) {
+  const now = at || '', st = stored || {}, sc = st.completed || {}, ss = st.stages || {}, sb = st.badges || {};
+  const by = {};
+  let minutes = 0;
+  logs.forEach(l => {
+    const m = lmsLogMinutes_(l);
+    if (!l.noHours) minutes += m;
+    if (l.topicId) { const b = by[l.topicId] = by[l.topicId] || { n: 0, m: 0 }; b.n++; b.m += m; }
+  });
+  const completed = {}, tmap = {};
+  topics.forEach(t => {
+    tmap[t.id] = t;
+    const b = by[t.id], old = sc[t.id];
+    if (!b) return;
+    const need = { min: Math.max(1, Number(t.minCount) || 1), mins: Math.round((Number(t.minHours) || 0) * 60) };
+    if (old && b.n >= old.min && b.m >= (old.mins || 0)) completed[t.id] = old;
+    else if (t.status !== 'draft' && b.n >= need.min && b.m >= need.mins) completed[t.id] = { at: now, min: need.min, mins: need.mins };
+  });
+  const stages = {};
+  cfg.stages.forEach(g => {
+    const old = ss[g.id];
+    if (old && old.topics.length && old.topics.every(id => completed[id])) { stages[g.id] = old; return; }
+    const ids = topics.filter(t => t.stageId === g.id && (t.status === 'published' || t.status === 'closed')).map(t => t.id);
+    if (ids.length && ids.every(id => completed[id])) stages[g.id] = { at: now, topics: ids };
+  });
+  // ระดับต้นไม้: 0 เมล็ด · 1 เริ่มงอก · 2–4 ครบชุดที่ 1/2/3 ตามลำดับ · 5 ออกดอก · 6 ออกผล · 7 ต้นไม้ใหญ่รูปหัวใจ (ผ่านขั้นที่ 4/5/6)
+  let level = logs.length ? 1 : 0;
+  if (level) {
+    let k = 0, skip = 0;
+    for (let i = 0; i < LMS_COUNSEL_CORE.length; i++) {
+      const id = LMS_COUNSEL_CORE[i];
+      if (completed[id]) k++;
+      else if (!tmap[id] || tmap[id].status === 'archived') skip++;
+      else break;
+    }
+    if (k) level = 1 + k + skip;
+    for (let i = 3; i < 6 && level === i + 1; i++) if (cfg.stages[i] && stages[cfg.stages[i].id]) level++;
+  }
+  const badges = {};
+  const earn = (id, ok, name, need) => {
+    const old = sb[id];
+    if (old && old.need && minutes >= old.need) ok = true;
+    if (ok) badges[id] = old ? Object.assign({}, old, { name: name || old.name }) : { at: now, name: name, need: need || 0 };
+  };
+  cfg.badges.forEach(b => {
+    if (!b.on && !sb[b.id]) return;
+    if (b.type === 'first') earn(b.id, logs.length > 0, b.name);
+    else if (b.type === 'topics') earn(b.id, b.topics.length > 0 && b.topics.every(id => completed[id]), b.name);
+    else if (b.hours > 0) earn(b.id, minutes >= b.hours * 60, b.name, b.hours * 60);
+  });
+  topics.forEach(t => { if (t.badgeName) earn('T-' + t.id, !!completed[t.id], t.badgeName); });
+  return { level: level, records: logs.length, minutes: minutes, completed: completed, stages: stages, badges: badges };
+}
+
+/** ข้อมูลฝึกให้การปรึกษาตามสิทธิ์ — ใช้ใน lmsData_ */
+function lmsCounselData_(s, logsMap, students) {
+  const topics = lmsCounselTopics_(), cfg = lmsCounselConfig_((lmsRead_('settings').map || {}).counselConfig);
+  const canAll = LMS_COUNSEL_REVIEWERS.indexOf(s.role) >= 0, out = {};
+  if (canAll || s.role === 'student') {
+    const stored = lmsRead_('counselProgress').map, by = {};
+    lmsValues_(logsMap).forEach(l => { if (canAll || l.studentId === s.userId) (by[l.studentId] = by[l.studentId] || []).push(l); });
+    (canAll ? students.map(x => x.id) : [s.userId]).forEach(id => { if (by[id] || !canAll) out[id] = lmsCounselProgress_(by[id] || [], topics, cfg, stored[id]); });
+  }
+  let visible = topics;
+  if (s.role !== 'admin') {
+    const today = lmsToday_(), used = {};
+    lmsValues_(logsMap).forEach(l => { if (l.topicId && (canAll || l.studentId === s.userId)) used[l.topicId] = true; });
+    visible = topics.filter(t => used[t.id] || ((t.status === 'published' || t.status === 'closed') && (canAll || !t.openDate || t.openDate <= today)));
+  }
+  return { topics: visible, config: cfg, progress: out };
+}
+
+/** ติดตามการส่งสำหรับสังฆมิตตา: ต่อชุดมีเพียงสถานะ done/doing ของแต่ละคน — ไม่มีเนื้อหา ชั่วโมง จำนวนครั้ง หรือผลตรวจ */
+function lmsCounselFollowUp_(logsMap, students) {
+  const topics = lmsCounselTopics_(), cfg = lmsCounselConfig_((lmsRead_('settings').map || {}).counselConfig), today = lmsToday_();
+  const stored = lmsRead_('counselProgress').map, by = {};
+  lmsValues_(logsMap).forEach(l => { (by[l.studentId] = by[l.studentId] || []).push(l); });
+  const prog = {};
+  students.forEach(x => { if (by[x.id]) prog[x.id] = lmsCounselProgress_(by[x.id], topics, cfg, stored[x.id]); });
+  return topics.filter(t => {
+    const stage = (cfg.stages || []).find(g => g.id === t.stageId);
+    return (t.status === 'published' || t.status === 'closed') && (!t.openDate || t.openDate <= today) && (!stage || stage.open);
+  }).map(t => {
+    const status = {};
+    Object.keys(prog).forEach(id => {
+      if (prog[id].completed[t.id]) status[id] = 'done';
+      else if (by[id].some(l => l.topicId === t.id)) status[id] = 'doing';
+    });
+    return { id: t.id, order: t.order || 0, title: t.title, dueDate: t.dueDate || '', status: status };
+  });
+}
+
+function lmsCounselReviewKey_(sid, topicId) { return sid + '_ct_' + topicId; }
+
+/** ใครแก้/ลบบันทึกนี้ได้: เจ้าของ · Admin · อาจารย์เฉพาะบันทึกที่ตนสร้างแทนนักศึกษา */
+function lmsCounselMayEdit_(s, log) {
+  return s.role === 'admin' || (s.role === 'student' && log.studentId === s.userId) || (s.role === 'teacher' && log.createdById === s.userId);
+}
+function lmsCounselLocked_(s, log, reviews) {
+  if (s.role !== 'student' || !log.topicId) return false;
+  const r = reviews[lmsCounselReviewKey_(log.studentId, log.topicId)];
+  return !!(r && r.status === 'passed' && String(log.createdAt || '') <= String(r.at || ''));
+}
+
+function lmsCounselStore_(s, sid, logsMap) {
+  const topics = lmsCounselTopics_(), cfg = lmsCounselConfig_((lmsRead_('settings').map || {}).counselConfig);
+  const stored = lmsRead_('counselProgress').map[sid];
+  const p = lmsCounselProgress_(lmsValues_(logsMap).filter(l => l.studentId === sid), topics, cfg, stored, new Date().toISOString());
+  lmsWriteMany_('counselProgress', { [sid]: p }, s.username + ' (' + s.role + ')');
+  const had = (stored && stored.badges) || {};
+  return { progress: p, newBadges: Object.keys(p.badges).filter(k => !had[k]) };
+}
+
+/** เพิ่ม/แก้ไขบันทึกการฝึก 1 บทสนทนา (ตรวจสิทธิ์ หัวข้อ เวลา และคำถามบังคับที่เซิร์ฟเวอร์) */
+function lmsCounselSave_(s, body) {
+  if (s.role !== 'student' && LMS_GRADER_ROLES.indexOf(s.role) < 0) throw new Error('บัญชีนี้ไม่มีสิทธิ์บันทึกการฝึกให้การปรึกษา');
+  const v = body.log || {};
+  const id = String(v.id || '');
+  if (!/^LOG-[\w-]{5,40}$/.test(id)) throw new Error('รหัสบันทึกไม่ถูกต้อง');
+  const logsMap = lmsRead_('logs').map, old = logsMap[id];
+  if (old && !lmsCounselMayEdit_(s, old)) throw new Error('ไม่มีสิทธิ์แก้ไขบันทึกนี้');
+  if (old && lmsCounselLocked_(s, old, lmsRead_('reviews').map)) throw new Error('ชุดนี้อาจารย์ตรวจผ่านแล้ว จึงแก้ไขบันทึกเดิมไม่ได้ (เพิ่มบันทึกใหม่ได้)');
+  const sid = old ? old.studentId : (s.role === 'student' ? s.userId : String(v.studentId || ''));
+  const st = lmsRead_('students').map[sid];
+  if (!st) throw new Error('ไม่พบนักศึกษา');
+  const date = lmsDateStr_(v.date);
+  if (!date) throw new Error('กรุณาใส่วันที่สนทนา');
+  if (date > lmsToday_()) throw new Error('วันที่สนทนาต้องไม่เกินวันนี้');
+  const mins = Math.round(lmsNum_(v.minutes, 0, 1440));
+  if (mins < 1) throw new Error('กรุณาใส่ระยะเวลาสนทนา');
+  if (LMS_COUNSEL_MODES.indexOf(v.counselingMode) < 0) throw new Error('กรุณาเลือกประเภทชั่วโมง');
+
+  const topicId = String(v.topicId || ''), sameTopic = !!old && String(old.topicId || '') === topicId;
+  const topic = topicId ? lmsCounselTopics_().find(t => t.id === topicId) : null;
+  if (topicId && !topic && !sameTopic) throw new Error('ไม่พบหัวข้อการฝึก');
+  if (topic && !sameTopic) {
+    const cfg = lmsCounselConfig_((lmsRead_('settings').map || {}).counselConfig), stage = cfg.stages.find(g => g.id === topic.stageId);
+    if (topic.status !== 'published' || (topic.openDate && topic.openDate > lmsToday_()) || (stage && !stage.open)) throw new Error('หัวข้อนี้ยังไม่เปิดหรือปิดรับบันทึกแล้ว');
+  }
+  if (topic && sameTopic && topic.status === 'archived' && s.role === 'student') throw new Error('การบ้านชุดนี้เก็บเข้าคลังแล้ว เปิดอ่านได้อย่างเดียว');
+  // คำถาม: แก้ไขบันทึกเดิมใช้คำถามเดิมที่เก็บไว้ในบันทึก · บันทึกใหม่ใช้คำถามของหัวข้อในขณะนั้น
+  const defs = sameTopic && Array.isArray(old.qa) && old.qa.length ? old.qa : (topic ? topic.questions : (Array.isArray(v.qa) ? v.qa.slice(0, 10).map(lmsCounselQuestion_) : []));
+  const ans = {};
+  (Array.isArray(v.qa) ? v.qa : []).forEach(a => { ans[String(a && a.id)] = a || {}; });
+  const qa = defs.map(q => {
+    const a = ans[q.id] || {}, d = lmsCounselQuestion_(q, 0);
+    let val = q.type === 'multi' ? (Array.isArray(a.value) ? a.value : []).map(x => lmsCut_(x, 200)).filter(x => d.options.indexOf(x) >= 0) : lmsCut_(a.value, 6000);
+    if ((q.type === 'single' || q.type === 'select') && val && d.options.indexOf(val) < 0) val = '';
+    if (q.type === 'scale' && val && !/^[1-5]$/.test(val)) val = '';
+    const other = d.other ? lmsCut_(a.otherText, 500) : '';
+    if (d.required && !(Array.isArray(val) ? val.length : val) && !other) throw new Error('กรุณาตอบ: ' + d.label);
+    return Object.assign(d, { value: val, otherText: other });
+  });
+  const now = new Date().toISOString();
+  const rec = Object.assign({}, old || {}, {
+    id: id, studentId: sid, studentCode: st.code, studentName: st.name, date: date, startTime: /^\d{2}:\d{2}$/.test(String(v.startTime || '')) ? v.startTime : '',
+    counselingHours: Math.floor(mins / 60), counselingMinutes: mins % 60, counselingDuration: (mins >= 60 ? Math.floor(mins / 60) + ' ชม.' : '') + (mins % 60 ? (mins >= 60 ? ' ' : '') + (mins % 60) + ' นาที' : ''),
+    counselingMode: v.counselingMode, relation: lmsCut_(v.relation, 300), atmosphere: lmsCut_(v.atmosphere, 1000), reflectMinutes: Math.round(lmsNum_(v.reflectMinutes, 0, 1440)),
+    topicId: topicId, topicTitle: topic ? topic.title : (sameTopic ? old.topicTitle || '' : ''), qa: qa,
+    noHours: sameTopic ? !!old.noHours : !!(topic && topic.countHours === false),
+    createdAt: (old && old.createdAt) || now, updatedAt: now });
+  if (!old && s.role !== 'student') { rec.createdById = s.userId; rec.createdBy = s.displayName; }
+  if (!old) rec.instructorFeedback = '';
+  lmsWriteMany_('logs', { [id]: rec }, s.username + ' (' + s.role + ')');
+  logsMap[id] = rec;
+  const before = old ? null : lmsValues_(logsMap).filter(l => l.studentId === sid && l.topicId === topicId).length;
+  return Object.assign({ ok: true, log: rec, nth: before }, lmsCounselStore_(s, sid, logsMap));
+}
+
+function lmsCounselDelete_(s, body) {
+  const id = String(body.id || ''), logsMap = lmsRead_('logs').map, old = logsMap[id];
+  if (!old) throw new Error('ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว)');
+  if (!lmsCounselMayEdit_(s, old)) throw new Error('ไม่มีสิทธิ์ลบบันทึกนี้');
+  if (lmsCounselLocked_(s, old, lmsRead_('reviews').map)) throw new Error('ชุดนี้อาจารย์ตรวจผ่านแล้ว จึงลบบันทึกเดิมไม่ได้');
+  lmsWriteMany_('logs', { [id]: null }, s.username + ' (' + s.role + ')');
+  delete logsMap[id];
+  log_({ role: s.role, name: s.displayName }, 'LMS ลบบันทึกการฝึกปรึกษา', id, old.studentCode || '');
+  return Object.assign({ ok: true, id: id, studentId: old.studentId }, lmsCounselStore_(s, old.studentId, logsMap));
+}
+
+/** Admin แนบไฟล์ PDF/รูปภาพให้การบ้าน (เก็บใน Google Drive โฟลเดอร์เดียวกับคลังเอกสาร) */
+function lmsCounselUpload_(s, body) {
+  if (s.role !== 'admin') throw new Error('เฉพาะผู้ดูแลระบบ');
+  if (!/^(application\/pdf|image\/(png|jpeg|webp|gif))$/.test(String(body.mimeType || ''))) throw new Error('รองรับเฉพาะไฟล์ PDF และรูปภาพ');
+  const f = lmsDriveSave_(body);
+  return { ok: true, doc: { title: lmsCut_(body.title, 200) || f.name, url: 'https://drive.google.com/file/d/' + f.id + '/view' } };
+}
+
+/** ★ สำรองแท็บข้อมูลสำคัญเป็นแท็บซ่อน (รันเองได้ทุกเมื่อจากหน้า Apps Script) */
+function lmsSnapshotNow() {
+  snapshotLms_();
+  Logger.log('สำรองแท็บ LMS เป็นแท็บซ่อน "สำรอง LMS …" เรียบร้อยแล้ว');
+}
+
 /* ═════════════════════════ อีเมล + ลืมรหัสผ่าน (เอกสารแก้ไข 3/12/2569) ═════════════════════════ */
 
 /**
@@ -1046,9 +1404,9 @@ function lmsClear_(s, adminPassword, fullReset) {
   const acc = lmsRead_('staff').map[s.userId];
   if (!acc || String(acc.password) !== String(adminPassword || '')) throw new Error('รหัสผ่านผู้ดูแลระบบ (Admin) ไม่ถูกต้อง');
   snapshotLms_();
-  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'courseReflections', 'submissions', 'reviews'].forEach(lmsClearSheet_);
+  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'courseReflections', 'submissions', 'reviews', 'counselProgress'].forEach(lmsClearSheet_);
   if (fullReset) {
-    ['students', 'sessions', 'replays', 'settings', 'assignments'].forEach(lmsClearSheet_);
+    ['students', 'sessions', 'replays', 'settings', 'assignments', 'counselTopics'].forEach(lmsClearSheet_);
     lmsWriteMany_('settings', { courseInfo: LMS_DEFAULT_COURSE_INFO, postAssessmentLocked: { value: true } }, s.username);
     lmsSeedStudents_(s.username);
     lmsSeedSessions_(s.username);
@@ -1061,7 +1419,7 @@ function lmsClear_(s, adminPassword, fullReset) {
 function snapshotLms_() {
   const ss = ss_();
   const stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HHmm');
-  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'students', 'assignments', 'submissions', 'reviews'].forEach(name => {
+  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'students', 'assignments', 'submissions', 'reviews', 'settings', 'counselTopics', 'counselProgress'].forEach(name => {
     const sh = ss.getSheetByName(LMS_COLL[name].sheet);
     if (sh && sh.getLastRow() > 1) sh.copyTo(ss).setName(('สำรอง LMS ' + stamp + ' ' + name).slice(0, 99)).hideSheet();
   });
@@ -1074,7 +1432,8 @@ function lmsSheet_(name) {
   const ss = ss_();
   let sh = ss.getSheetByName(def.sheet);
   if (!sh) {
-    sh = ss.insertSheet(def.sheet);
+    try { sh = ss.insertSheet(def.sheet); }
+    catch (e) { sh = ss.getSheetByName(def.sheet); if (sh) return sh; throw e; } // อีกคำขอสร้างแท็บนี้ไปพร้อมกัน
     const head = ['key'].concat(def.cols, ['json', 'updatedAt', 'updatedBy']);
     sh.getRange(1, 1, 1, sh.getMaxColumns()).setNumberFormat('@');
     sh.getRange('A:' + colLetter_(head.length)).setNumberFormat('@'); // เก็บเป็นข้อความทั้งหมด กันวันที่/เลขถูกแปลง
@@ -1104,7 +1463,7 @@ function lmsRead_(name) {
       const cell = r[1 + def.cols.indexOf(c)];
       if (cell !== '' && cell != null) obj[c] = String(cell);
     });
-    if (['attendance', 'selfAssessments', 'practiceByUser', 'courseReflections', 'settings', 'submissions', 'reviews'].indexOf(name) < 0 && !obj.id) obj.id = key;
+    if (['attendance', 'selfAssessments', 'practiceByUser', 'courseReflections', 'settings', 'submissions', 'reviews', 'counselProgress'].indexOf(name) < 0 && !obj.id) obj.id = key;
     map[key] = obj;
     rows[key] = i + 2;
   });
