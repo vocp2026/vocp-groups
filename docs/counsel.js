@@ -212,7 +212,7 @@ function csHero(p, sid, isSelf) {
     const R = 50, C = 2 * Math.PI * R, gp = cfg.hourGoal ? Math.min(100, p.minutes / (cfg.hourGoal * 60) * 100) : 0;
     const st = (appData.students || []).find(x => x.id === sid);
     return `<div class="cs-card overflow-hidden">
-        <div class="p-5 sm:p-6 text-center text-white" style="background:linear-gradient(120deg,#1B5544,#2E8B70)">
+        <div class="p-5 sm:p-6 vp-hero" style="border-radius:0">
             <h2 class="text-lg sm:text-xl font-bold">เส้นทางแห่งการเติบโตของผู้ให้การปรึกษา</h2>
             <p class="mt-1" style="color:#DCF0E8">ทุกบทสนทนา คือพื้นที่แห่งการเรียนรู้และเติบโต</p>
             ${isSelf ? '' : `<p class="mt-2 font-bold">${escapeHTML(st ? `${st.code} ${st.name}` : sid)}</p>`}
@@ -526,7 +526,7 @@ function csRenderStaff() {
     const wait = csWaiting().length, admin = currentSession.role === 'admin';
     if (csView === 'manage' && !admin) csView = 'overview';
     const tabs = [['overview', '📊 ภาพรวม'], ['check', `✅ รอตรวจ${wait ? ` (${wait})` : ''}`], ['person', '🌳 รายบุคคล'], ...(admin ? [['manage', '🛠️ จัดการหัวข้อการฝึกและการบ้าน']] : [])];
-    return `<div class="space-y-5 text-xs"><div class="p-5 rounded-2xl text-white" style="background:linear-gradient(120deg,#1B5544,#2E8B70)"><h2 class="text-lg font-bold">🌳 ต้นไม้แห่งการรับฟัง</h2><p style="color:#DCF0E8">ติดตามการฝึกให้การปรึกษาของนักศึกษา ข้อมูลนี้ใช้เพื่อดูแลการเรียนรู้ ไม่ใช้จัดอันดับหรือตัดสินความสามารถจากจำนวนชั่วโมง</p></div>
+    return `<div class="space-y-5 text-xs"><div class="p-5 rounded-2xl vp-hero"><h2 class="text-lg font-bold">🌳 ต้นไม้แห่งการเกื้อกูล</h2><p style="color:#DCF0E8">ติดตามการฝึกให้การปรึกษาของนักศึกษา ข้อมูลนี้ใช้เพื่อดูแลการเรียนรู้ ไม่ใช้จัดอันดับหรือตัดสินความสามารถจากจำนวนชั่วโมง</p></div>
         <div class="flex gap-2 overflow-x-auto pb-1">${tabs.map(([k, l]) => `<button type="button" onclick="csView='${k}'; renderApp();" aria-pressed="${csView === k}" class="cs-btn whitespace-nowrap" style="${csView === k ? 'background:#1D4238;color:#fff' : 'background:#fff;border:1px solid #D3E6DF'}">${l}</button>`).join('')}</div>
         ${csView === 'check' ? csRenderCheck() : csView === 'person' ? csRenderPick() : csView === 'manage' ? csRenderManage() : csRenderOverview()}</div>`;
 }
