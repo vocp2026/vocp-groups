@@ -3,25 +3,25 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#065F46">
+    <meta name="theme-color" content="#287D6B">
     <link rel="icon" type="image/png" href="favicon.png?v=1211">
     <link rel="apple-touch-icon" href="apple-touch-icon.png?v=1211">
-    <title>ระบบจัดการเรียนรู้ (LMS) | ป.จว. รุ่นที่ 1</title>
+    <title>VOCP Learning Space</title>
     <!-- โหลด Tailwind CSS สำหรับจัดวางหน้าตา -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- URL ของ Google Apps Script Web App -->
     <script>document.write('<script src="config.js?t=' + Date.now() + '"><\/script>');</script>
-    <!-- โหลดฟอนต์ Inter และ Sarabun สำหรับภาษาไทยและตัวเลข -->
+    <!-- ฟอนต์กลาง: IBM Plex Sans Thai (ไทย) และ Poppins (อังกฤษ/ตัวเลข) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script>
         // กำหนดชุดสีและฟอนต์หลักของหลักสูตร (Mint Green Zen Tone: ละมุน สงบ ชัดเจน)
         tailwind.config = {
             theme: {
                 extend: {
                     fontFamily: {
-                        sans: ['Sarabun', 'Inter', 'sans-serif'],
+                        sans: ['Poppins', '"IBM Plex Sans Thai"', 'sans-serif'],
                     },
                     colors: {
                         sage: {
@@ -34,13 +34,13 @@
                             900: '#144134',
                         },
                         cream: {
-                            50: '#F6FBF9',
+                            50: 'rgb(var(--vocp-page-rgb) / <alpha-value>)',
                             100: '#EAF4F0',
                             200: '#D3E6DF',
                         },
                         earth: {
                             700: '#2C5E50',
-                            800: '#1D4238',
+                            800: 'rgb(var(--vocp-text-rgb) / <alpha-value>)',
                         }
                     }
                 }
@@ -48,10 +48,35 @@
         }
     </script>
     <style>
+        /* ธีมกลาง VOCP Learning Space (เอกสาร 14/12/2569) — แก้สีที่นี่ที่เดียว */
+        :root {
+            --vocp-head-from: #287D6B;
+            --vocp-head-to: #123D35;
+            --vocp-menu: #164E43;
+            --vocp-gold: #E8CE91;
+            --vocp-page-rgb: 252 250 245;  /* #FCFAF5 */
+            --vocp-text-rgb: 41 74 67;     /* #294A43 */
+            --vocp-card: #FFFFFF;
+            --vocp-font: 'Poppins', 'IBM Plex Sans Thai', sans-serif;
+        }
+        .vocp-head { position: relative; background: linear-gradient(170deg, var(--vocp-head-from), var(--vocp-head-to) 78%); color: #fff; }
+        .vocp-head > :not(.vocp-bodhi) { position: relative; }
+        .vocp-bodhi { position: absolute; right: 0; top: 0; height: 100%; max-height: 15rem; width: auto; opacity: .3; pointer-events: none; color: var(--vocp-gold); }
+        @media (min-width: 1024px) { .vocp-bar .vocp-bodhi { right: auto; left: 51%; } }
+        .vocp-gold { color: var(--vocp-gold); }
+        .vocp-nobreak { white-space: nowrap; }
+        .vocp-menu { background: var(--vocp-menu); }
+        .vocp-tab { border: 2px solid transparent; color: rgb(var(--vocp-text-rgb)); background: var(--tone, #EAF4F0); }
+        .vocp-tab:hover { border-color: var(--vocp-gold); }
+        .vocp-tab[aria-current="page"] { background: var(--vocp-head-to); color: var(--vocp-gold); border-color: var(--vocp-gold); }
+        .vocp-head button:focus-visible { outline: 3px solid var(--vocp-gold); outline-offset: 2px; }
+        @media (max-width: 639px) { .vocp-bodhi { top: auto; bottom: 0; height: 58%; } }
+        @media (max-width: 767px) { .vocp-profile { background: var(--vocp-head-to); border: 1px solid var(--vocp-gold); } }
+        .vocp-lotus { display: block; pointer-events: none; }
         body {
-            background-color: #F6FBF9;
-            color: #1D4238;
-            font-family: 'Sarabun', 'Inter', sans-serif;
+            background-color: rgb(var(--vocp-page-rgb));
+            color: rgb(var(--vocp-text-rgb));
+            font-family: var(--vocp-font);
             font-size: 17px;
             line-height: 1.65;
         }
@@ -101,6 +126,7 @@
             background: #2E8B70;
         }
     </style>
+    <link rel="stylesheet" href="login.css?v=20261214c">
 </head>
 <body class="min-h-screen bg-cream-50 text-earth-800 antialiased selection:bg-sage-100 selection:text-sage-800">
 
@@ -941,7 +967,7 @@
             const base = 'w-full px-4 py-3 rounded-xl border min-h-[2.9rem] ';
             if (name) { el.textContent = name; el.className = base + 'border-sage-300 bg-sage-50 text-earth-800 font-bold'; }
             else if (name === null) { el.textContent = 'ไม่พบรหัสตอนนี้ กรุณาตรวจสอบอีกครั้ง'; el.className = base + 'border-red-200 bg-red-50 text-red-700'; }
-            else { el.textContent = 'พิมพ์รหัสตอนแล้วชื่ออาจารย์จะแสดงที่นี่'; el.className = base + 'border-cream-200 bg-cream-100/60 text-gray-500'; }
+            else { el.textContent = 'ชื่ออาจารย์จะแสดงอัตโนมัติ'; el.className = base + 'border-cream-200 bg-cream-100/60 text-gray-500'; }
         };
 
         // ลืมรหัสผ่าน: ส่งรหัสชั่วคราวไปที่อีเมลที่ลงทะเบียนไว้
@@ -1011,6 +1037,10 @@
             const pinVal = (document.getElementById('login-pin')?.value || '').trim();
             const isStaffSelect = loginRoleTab === 'ta';
             const code = isStaffSelect ? (document.getElementById('login-staff-select')?.value || codeVal) : codeVal;
+            if (code && !pinVal) {
+                showToast('กรุณากรอกรหัสผ่าน', 'error');
+                return;
+            }
             if (!code || !pinVal) {
                 showToast('กรุณากรอกรหัสประจำตัวและรหัสผ่าน', 'error');
                 return;
@@ -1177,6 +1207,7 @@
 
         window.handleLogout = function() {
             csReset();
+            profileMenuOpen = false;
             if (serverToken) lmsCall('lmsLogout').catch(() => {});
             currentSession = null;
             saveSession(null);
@@ -4954,38 +4985,61 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 </div>`).join('');
         }
 
+        // ---------- ส่วนหัวและภาพประกอบกลาง (ใช้ร่วมกันทั้งหน้า Login และทุกบทบาท) ----------
+        const VOCP_BRAND = {
+            name: 'VOCP Learning Space',
+            sub: 'พื้นที่แห่งการเรียนรู้และเติบโต',
+            tagline: '<span class="inline-block">เส้นทางแห่งการภาวนา</span> <span class="inline-block">เพื่อพัฒนาตนและเกื้อกูลใจผู้อื่น</span>',
+            program: ['หลักสูตรประกาศนียบัตรการปรึกษาเชิงจิตวิทยา', 'แนววิปัสสนาภาวนา (ป.จว.)'],
+            faculty: 'ภาควิชาจิตวิทยา คณะมนุษยศาสตร์',
+            university: 'มหาวิทยาลัยมหาจุฬาลงกรณราชวิทยาลัย'
+        };
+        function vocpBatch() { return String((appData.courseInfo || {}).batch || 'รุ่นที่ 1 • ภาคเรียนที่ 1/2569').replace('ภาคเรียนที่', 'ภาคการศึกษาที่'); }
+        // เส้นใบโพธิ์
+        function vocpBodhi(cls, style) {
+            return `<svg class="${cls || 'vocp-bodhi'}" style="${style || ''}" viewBox="0 0 220 240" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M112 232C110 206 111 190 112 176C62 190 18 158 20 112C22 72 62 58 88 36C100 26 108 14 112 2C116 14 124 26 136 36C162 58 202 72 204 112C206 158 162 190 112 176"/><path d="M112 176V30M112 152C88 146 58 134 38 112M112 152C136 146 166 134 186 112M112 124C92 118 68 104 54 84M112 124C132 118 156 104 170 84M112 94C98 88 86 78 78 64M112 94C126 88 138 78 146 64"/></svg>`;
+        }
+        // ดอกบัว
+        function vocpLotus(cls) {
+            return `<svg class="vocp-lotus ${cls}" viewBox="0 0 240 150" aria-hidden="true"><ellipse cx="120" cy="132" rx="104" ry="11" fill="#DCEFE6"/><path d="M120 128C70 132 30 112 14 78C52 74 92 92 120 128Z" fill="#F6D5DC"/><path d="M120 128C170 132 210 112 226 78C188 74 148 92 120 128Z" fill="#F6D5DC"/><path d="M120 128C82 116 54 84 52 42C88 56 114 86 120 128Z" fill="#F2BFCB"/><path d="M120 128C158 116 186 84 188 42C152 56 126 86 120 128Z" fill="#F2BFCB"/><path d="M120 128C92 96 92 46 120 12C148 46 148 96 120 128Z" fill="#FBE6EA"/><path d="M120 128C112 100 112 66 120 38C128 66 128 100 120 128Z" fill="#F6D5DC"/><g fill="none" stroke="#E8CE91" stroke-width="1.6"><path d="M120 128C92 96 92 46 120 12C148 46 148 96 120 128Z"/><path d="M120 128C82 116 54 84 52 42C69 49 84 59 96 72M120 128C158 116 186 84 188 42C171 49 156 59 144 72"/></g></svg>`;
+        }
+
         function renderLoginScreen() {
             ensureStaffAccounts(appData);
-            const cInfo = appData.courseInfo || {};
             const tabs = [
-                { id: 'student', label: 'นักศึกษา ป.จว.' },
-                { id: 'teacher', label: 'อาจารย์ผู้สอน' },
-                { id: 'ta', label: 'ผู้ช่วยสอน (TA)' },
-                { id: 'admin', label: 'ผู้ดูแลระบบ' }
+                { id: 'student', label: '<span>นักศึกษา ป.จว.</span>', icon: '<path d="M3 13 20 6l17 7-17 7zM10 17v8c5 5 15 5 20 0v-8M35 14v11M33.5 25h3l.5 4h-4z"/>' },
+                { id: 'teacher', label: '<span>อาจารย์ผู้สอน</span>', icon: '<path d="M14 8h23v19H23"/><circle cx="11" cy="15" r="4.5"/><path d="M3 34v-5c0-4 3-6 7-6h4l8-6M18 34v-8"/>' },
+                { id: 'ta', label: '<span>ผู้ช่วยสอน</span> <span>(TA)</span>', icon: '<circle cx="15" cy="13" r="6"/><path d="M4 33v-4c0-5 4-7 11-7s11 2 11 7v4z"/><circle cx="29" cy="17" r="4.5"/><path d="M29 33h8v-3c0-4-3-6-9-6"/>' },
+                { id: 'admin', label: '<span>ผู้ดูแลระบบ</span>', icon: '<circle cx="20" cy="20" r="6"/><path d="M17.1 7.3L17.3 2.7L22.7 2.7L22.9 7.3L26.9 9.0L30.3 5.8L34.2 9.7L31.0 13.1L32.7 17.1L37.3 17.3L37.3 22.7L32.7 22.9L31.0 26.9L34.2 30.3L30.3 34.2L26.9 31.0L22.9 32.7L22.7 37.3L17.3 37.3L17.1 32.7L13.1 31.0L9.7 34.2L5.8 30.3L9.0 26.9L7.3 22.9L2.7 22.7L2.7 17.3L7.3 17.1L9.0 13.1L5.8 9.7L9.7 5.8L13.1 9.0Z"/>' }
             ];
             const placeholderMap = {
-                student: { code: 'รหัสนักศึกษา เช่น 01-043 หรือ 01-094', pin: 'รหัสผ่าน (ค่าเริ่มต้น 1234)' },
-                teacher: { code: 'รหัสอาจารย์ (รหัสตอน) เช่น 003-01', pin: 'รหัสผ่าน' },
-                ta: { code: 'เลือกหรือกรอกชื่อผู้ใช้ TA', pin: 'รหัสผ่าน TA' },
-                admin: { code: 'ชื่อผู้ใช้ (admin)', pin: 'รหัสผ่านผู้ดูแลระบบ' }
+                student: { code: 'รหัสนักศึกษา เช่น 01-043 หรือ 01-094', pin: 'กรุณากรอกรหัสผ่าน' },
+                teacher: { code: 'เช่น 003-01', pin: 'กรุณากรอกรหัสผ่าน' },
+                ta: { code: 'เลือกหรือกรอกชื่อผู้ใช้ TA', pin: 'กรุณากรอกรหัสผ่าน' },
+                admin: { code: 'ชื่อผู้ใช้ (admin)', pin: 'กรุณากรอกรหัสผ่าน' }
             };
             const ph = placeholderMap[loginRoleTab] || placeholderMap.student;
 
             return `
-            <div class="min-h-screen flex items-center justify-center p-4 bg-cream-50">
-                <div class="max-w-lg w-full bg-white rounded-3xl border-2 border-sage-200 shadow-md p-6 sm:p-8 space-y-6">
-                    <div class="text-center space-y-2 p-4 rounded-2xl bg-gradient-to-r from-sage-700 via-sage-800 to-earth-800 text-white shadow-sm">
-                        <span class="inline-block px-3.5 py-1 rounded-full bg-sage-100 text-earth-800 text-xs font-bold">${escapeHTML(cInfo.batch || 'รุ่นที่ 1 • ภาคเรียนที่ 1/2569')}</span>
-                        <h1 class="text-xl sm:text-2xl font-bold leading-snug">ระบบจัดการเรียนรู้ (LMS)</h1>
-                        <p class="text-sm sm:text-base font-semibold leading-snug text-sage-50">หลักสูตรประกาศนียบัตรการปรึกษาเชิงจิตวิทยาแนววิปัสสนาภาวนา (ป.จว.) รุ่นที่ 1</p>
-                        <p class="text-xs text-sage-100">${escapeHTML(cInfo.institution || '')}</p>
+            <div class="vl-page">
+                <div class="vl-panel">
+                    <div class="vl-head">
+                        ${vocpBodhi('vl-ghost', 'left:-6cqw;top:-5cqw')}
+                        ${vocpBodhi('vl-ghost', 'right:-3cqw;bottom:0')}
+                        <div class="vl-art vl-bodhi"></div>
+                        <div class="vl-art vl-lotus"></div>
+                        <div class="vl-logos"><div class="vl-mcu" role="img" aria-label="ตรามหาวิทยาลัยมหาจุฬาลงกรณราชวิทยาลัย"></div><img src="logo.png?v=1211" alt="โลโก้หลักสูตร ป.จว." class="vl-logo"></div>
+                        <div class="vl-batch">${escapeHTML(vocpBatch())}</div>
+                        <h1 class="vl-name">${VOCP_BRAND.name}</h1>
+                        <p class="vl-sub">${VOCP_BRAND.sub}</p>
+                        <div class="vl-rule"><svg viewBox="0 0 60 36" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M30 33C21 25 21 11 30 2c9 9 9 23 0 31ZM30 33C19 33 12 24 12 11c5 1 9 4 11 7M30 33c11 0 18-9 18-22-5 1-9 4-11 7M12 19c-4 0-8 1-10 2 4 8 14 13 28 12M48 19c4 0 8 1 10 2-4 8-14 13-28 12"/></svg></div>
+                        <p class="vl-tag">${VOCP_BRAND.tagline}</p>
+                        <div class="vl-prog">${VOCP_BRAND.program.map(x => `<b>${x}</b>`).join('')}<span>${VOCP_BRAND.faculty}</span><span>${VOCP_BRAND.university}</span></div>
                     </div>
-
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-cream-100 text-xs font-bold">
+                    <div class="vl-card">
+                    <div class="vl-roles" role="group" aria-label="เลือกบทบาท">
                         ${tabs.map(t => `
-                            <button type="button" onclick="loginRoleTab = '${t.id}'; renderApp();" class="py-2.5 px-2 rounded-xl transition ${loginRoleTab === t.id ? 'bg-sage-700 text-white shadow-sm' : 'text-earth-800 hover:bg-cream-200/70'}">
-                                ${t.label}
-                            </button>
+                            <button type="button" aria-pressed="${loginRoleTab === t.id}" onclick="loginRoleTab = '${t.id}'; renderApp();" class="vl-role"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${t.icon}</svg><div>${t.label}</div></button>
                         `).join('')}
                     </div>
 
@@ -4997,8 +5051,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         </div>
                         <div>
                             <label class="block font-bold text-earth-800 mb-1">ชื่ออาจารย์</label>
-                            <div id="login-teacher-name" class="w-full px-4 py-3 rounded-xl border border-cream-200 bg-cream-100/60 text-gray-500 min-h-[2.9rem]">พิมพ์รหัสตอนแล้วชื่ออาจารย์จะแสดงที่นี่</div>
-                            <p class="mt-1 text-gray-500">อาจารย์ที่สอนหลายตอนใช้รหัสตอนใดก็ได้ เข้าแล้วจะเห็นทุกวิชาที่รับผิดชอบ</p>
+                            <div id="login-teacher-name" class="w-full px-4 py-3 rounded-xl border border-cream-200 bg-cream-100/60 text-gray-500 min-h-[2.9rem]">ชื่ออาจารย์จะแสดงอัตโนมัติ</div>
                         </div>
                         ` : loginRoleTab === 'ta' ? `
                         <div>
@@ -5014,7 +5067,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         </div>
                         `}
                         <div>
-                            <label class="block font-bold text-earth-800 mb-1">รหัสผ่าน (Password)</label>
+                            <label class="block font-bold text-earth-800 mb-1">รหัสผ่าน</label>
                             <div class="relative">
                                 <input id="login-pin" type="password" placeholder="${ph.pin}" required autocomplete="current-password" class="w-full pl-4 pr-12 py-3 rounded-xl border border-cream-200 bg-cream-50/40 focus:outline-none focus:border-sage-600">
                                 <button type="button" id="login-pin-eye" onclick="toggleLoginPinVisibility()" aria-label="แสดงรหัสผ่าน" title="แสดงรหัสผ่าน" class="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg text-gray-500 hover:text-earth-800 hover:bg-cream-100 transition">
@@ -5023,13 +5076,12 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                             </div>
                         </div>
                         ${SERVER_URL ? '' : '<div class="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 font-semibold">ยังไม่ได้ตั้งค่า Web App URL ในไฟล์ config.js — ผู้ดูแลระบบต้องใส่ URL ของ Google Apps Script ก่อน</div>'}
-                        <button type="submit" class="w-full py-3.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold text-sm shadow-sm transition">
-                            เข้าสู่ระบบ
-                        </button>
+                        <button type="submit" class="vl-submit">เข้าสู่ระบบ</button>
                         <div class="text-center">
                             <button type="button" onclick="openForgotPasswordModal()" class="text-sage-700 hover:text-sage-900 font-semibold underline">ลืมรหัสผ่าน?</button>
                         </div>
                     </form>
+                    </div>
                 </div>
             </div>
             `;
@@ -5038,6 +5090,19 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         // =========================================================================
         // 5. พื้นที่ทำงานหลักตามบทบาท (นักศึกษา, อาจารย์, TA, Admin)
         // =========================================================================
+        // สีพาสเทลของเมนูแยกตามหมวด
+        const VOCP_TONES = { overview: '#DDF1E5', teaching: '#FBE9C6', materials: '#E7E3F8', sangha: '#FCE3C8', attendance: '#D9EEF2', homework: '#FFF1BF',
+            practice_retreat: '#E4F0D2', counseling_log: '#FBDDE2', students: '#E9E6DC', admin_panel: '#DCE6F5' };
+        // เมนูโปรไฟล์บนมือถือ
+        let profileMenuOpen = false;
+        window.toggleProfileMenu = function(open) {
+            profileMenuOpen = open === undefined ? !profileMenuOpen : open;
+            const m = document.getElementById('profile-menu'), b = document.getElementById('profile-menu-btn');
+            if (m) { m.classList.toggle('hidden', !profileMenuOpen); m.classList.toggle('flex', profileMenuOpen); }
+            if (b) b.setAttribute('aria-expanded', String(profileMenuOpen));
+        };
+        document.addEventListener('click', e => { if (profileMenuOpen && !e.target.closest('#profile-menu, #profile-menu-btn')) toggleProfileMenu(false); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape' && profileMenuOpen) { toggleProfileMenu(false); document.getElementById('profile-menu-btn')?.focus(); } });
         function renderWorkspace() {
             const role = currentSession?.role || 'student';
             const cInfo = appData.courseInfo || {};
@@ -5050,30 +5115,30 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const activeRoleBadge = roleBadgeMap[role] || roleBadgeMap.student;
 
             const navItems = [
-                { id: 'overview', label: '1. ภาพรวมและตารางเรียน', activeCls: 'bg-teal-700 text-white shadow-sm', idleCls: 'bg-teal-50 text-teal-950 border border-teal-200 hover:bg-teal-100' },
-                { id: 'attendance', label: '2. เช็กชื่อและสรุปรายวิชา', activeCls: 'bg-emerald-700 text-white shadow-sm', idleCls: 'bg-emerald-50 text-emerald-950 border border-emerald-200 hover:bg-emerald-100' },
-                { id: 'practice_retreat', label: '3. ปฏิบัติธรรมและวิปัสสนา 30 วัน', activeCls: 'bg-sage-800 text-white shadow-sm', idleCls: 'bg-sage-50 text-sage-900 border border-sage-200 hover:bg-sage-100' },
-                { id: 'counseling_log', label: `4. แบบบันทึกการให้การปรึกษา${csNavCount() ? ` 🔔 ${csNavCount()}` : ''}`, activeCls: 'bg-teal-800 text-white shadow-sm', idleCls: 'bg-teal-50 text-teal-950 border border-teal-200 hover:bg-teal-100' },
-                { id: 'students', label: role === 'student' ? '5. ข้อมูลทะเบียนของฉัน' : `5. ทะเบียนนักศึกษา (${(appData.students || []).length})`, activeCls: 'bg-earth-800 text-white shadow-sm', idleCls: 'bg-cream-100 text-earth-800 border border-cream-200 hover:bg-cream-200' }
+                { id: 'overview', label: '1. ภาพรวมและตารางเรียน' },
+                { id: 'attendance', label: '2. เช็กชื่อและสรุปรายวิชา' },
+                { id: 'practice_retreat', label: '3. ปฏิบัติธรรมและวิปัสสนา 30 วัน' },
+                { id: 'counseling_log', label: `4. แบบบันทึกการให้การปรึกษา${csNavCount() ? ` 🔔 ${csNavCount()}` : ''}` },
+                { id: 'students', label: role === 'student' ? '5. ข้อมูลทะเบียนของฉัน' : `5. ทะเบียนนักศึกษา (${(appData.students || []).length})` }
             ];
             if (role === 'admin') {
-                navItems.push({ id: 'admin_panel', label: '6. การจัดการระบบ', activeCls: 'bg-earth-700 text-white shadow-sm', idleCls: 'bg-cream-100 text-earth-800 border border-cream-200 hover:bg-cream-200' });
+                navItems.push({ id: 'admin_panel', label: '6. การจัดการระบบ' });
             }
             if (canViewTeaching()) {
-                navItems.push({ id: 'teaching', label: role === 'ta' ? '6. การบ้านนักศึกษา (TA)' : `${role === 'admin' ? '7' : '6'}. งานสอน (อาจารย์)`, activeCls: 'bg-amber-700 text-white shadow-sm', idleCls: 'bg-amber-50 text-amber-950 border border-amber-200 hover:bg-amber-100' });
+                navItems.push({ id: 'teaching', label: role === 'ta' ? '6. การบ้านนักศึกษา (TA)' : `${role === 'admin' ? '7' : '6'}. งานสอน (อาจารย์)` });
             }
             if (role === 'student') {
                 // ส่วนของนักศึกษา: การบ้านเป็นเมนูที่ 3 (เอกสารแก้ไข 3/12/2569) แล้วเลื่อนเมนูอื่นลง
                 const hwPend = studentPendingHomework(currentSession.userId).length;
-                navItems.splice(2, 0, { id: 'homework', label: `6. การบ้านและคะแนน${hwPend ? ` 🔔 ${hwPend}` : ''}`, activeCls: 'bg-amber-700 text-white shadow-sm', idleCls: 'bg-amber-50 text-amber-950 border border-amber-200 hover:bg-amber-100' });
+                navItems.splice(2, 0, { id: 'homework', label: `6. การบ้านและคะแนน${hwPend ? ` 🔔 ${hwPend}` : ''}` });
             }
 
             // หน้าที่สังฆมิตตา (เอกสาร 11/12/2569): เฉพาะนักศึกษาที่ Admin ติ๊กหน้าที่สังฆมิตตา
             if (role === 'student' && currentSession.sangha) {
-                navItems.splice(1, 0, { id: 'sangha', label: '0. 🌟 หน้าที่สังฆมิตตา', activeCls: 'bg-amber-600 text-white shadow-sm', idleCls: 'bg-amber-100 text-amber-950 border border-amber-300 hover:bg-amber-200' });
+                navItems.splice(1, 0, { id: 'sangha', label: '0. 🌟 หน้าที่สังฆมิตตา' });
             }
             // คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569): ทุกบทบาท ต่อจากภาพรวม
-            navItems.splice(1, 0, { id: 'materials', label: '0. เอกสารประกอบการสอน', activeCls: 'bg-indigo-700 text-white shadow-sm', idleCls: 'bg-indigo-50 text-indigo-950 border border-indigo-200 hover:bg-indigo-100' });
+            navItems.splice(1, 0, { id: 'materials', label: '0. เอกสารประกอบการสอน' });
 
             // อาจารย์: ย้าย "งานสอน" ขึ้นเป็นเมนูที่ 1 แล้วเลื่อนเมนูอื่นตามลำดับ (เอกสารแก้ไข 10.12.69)
             if (role === 'teacher') {
@@ -5606,40 +5671,39 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
 
             return `
             <div class="min-h-screen flex flex-col">
-                <header class="bg-gradient-to-r from-sage-800 via-sage-700 to-earth-800 text-white border-b border-sage-900 md:sticky md:top-0 z-20 shadow-md">
-                    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+                <header class="md:sticky md:top-0 z-20 shadow-md">
+                    <div class="vocp-head vocp-bar">
+                    ${vocpBodhi()}
+                    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-3">
                         <div class="flex items-center gap-2.5 min-w-0 flex-1">
-                        <img src="logo.png?v=1211" alt="" style="object-fit:cover" class="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl shadow-lg ring-2 ring-amber-300/70">
-                        <div class="space-y-1 min-w-0 flex-1">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <span class="text-sm sm:text-lg font-bold tracking-tight text-white break-words leading-snug">ระบบจัดการเรียนรู้ (LMS)</span>
-                                <span class="px-3 py-0.5 rounded-full text-xs font-bold shadow-sm ${activeRoleBadge.cls}">${escapeHTML(activeRoleBadge.label)}</span>
-                            </div>
-                            <div class="text-xs sm:text-sm font-semibold text-sage-50 break-words">หลักสูตรประกาศนียบัตรการปรึกษาเชิงจิตวิทยาแนววิปัสสนาภาวนา (ป.จว.) รุ่นที่ 1</div>
-                            <div class="flex flex-wrap items-center gap-2 text-xs text-sage-100">
-                                <span class="px-2.5 py-0.5 rounded-lg bg-white/15 text-white font-bold">ผู้ใช้งาน: ${escapeHTML(currentSession.displayName)}</span>
-                                <span class="hidden sm:inline">(${escapeHTML(currentSession.subtitle)})</span>
+                            <img src="logo.png?v=1211" alt="" style="object-fit:cover" class="w-12 h-12 md:w-14 md:h-14 shrink-0 rounded-xl shadow-lg">
+                            <div class="min-w-0">
+                                <div class="vocp-nobreak text-base md:text-lg font-bold" style="line-height:1.3!important">${VOCP_BRAND.name}</div>
+                                <div class="text-[11px] md:text-xs"><span class="vocp-nobreak font-semibold">${VOCP_BRAND.sub}</span><span class="hidden lg:inline vocp-gold"> • ${VOCP_BRAND.tagline}</span></div>
+                                <div class="hidden md:block lg:hidden vocp-gold text-[11px]">${VOCP_BRAND.tagline}</div>
+                                <div class="hidden lg:block text-[11px]">${VOCP_BRAND.program.join('')}<br>${VOCP_BRAND.faculty} ${VOCP_BRAND.university}</div>
+                                <div class="text-[11px]">${escapeHTML(vocpBatch())}</div>
                             </div>
                         </div>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
-                            <button type="button" onclick="currentTab = 'replays'; renderApp();" class="px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-sm ${isReplayActive ? 'bg-cyan-300 text-cyan-950 ring-2 ring-white' : 'bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-300/60'}">
-                                🎬 คลิปย้อนหลัง (${replayCount})
-                            </button>
-                            <button type="button" onclick="openChangePasswordModal()" class="px-3.5 py-2 rounded-xl bg-sage-100 hover:bg-white text-xs font-bold text-earth-800 transition shadow-sm">
-                                เปลี่ยนรหัสผ่าน
-                            </button>
-                            <button type="button" onclick="handleLogout()" class="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold text-white border border-white/25 transition">
-                                ออกจากระบบ
-                            </button>
+                        <button type="button" id="profile-menu-btn" onclick="toggleProfileMenu()" aria-expanded="${profileMenuOpen}" aria-controls="profile-menu" aria-label="เมนูโปรไฟล์" class="md:hidden shrink-0 px-3 py-2 rounded-xl bg-white/15 border border-white/30 text-xs font-bold">👤 ▾</button>
+                        <div id="profile-menu" class="${profileMenuOpen ? 'flex' : 'hidden'} md:flex flex-col gap-2 absolute md:static right-3 top-full mt-1 md:mt-0 z-30 w-72 max-w-[calc(100vw-1.5rem)] md:w-auto md:max-w-md p-4 md:p-0 rounded-2xl md:rounded-none shadow-xl md:shadow-none md:items-end shrink-0 vocp-profile">
+                            <div class="flex flex-wrap items-center md:justify-end gap-2 text-xs">
+                                <span class="font-bold">ผู้ใช้งาน: ${escapeHTML(currentSession.displayName)}</span>
+                                <span class="px-2.5 py-0.5 rounded-full font-bold ${activeRoleBadge.cls}">${escapeHTML(activeRoleBadge.label)}</span>
+                                <span class="w-full md:text-right text-[11px]">(${escapeHTML(currentSession.subtitle)})</span>
+                            </div>
+                            <div class="flex flex-col md:flex-row md:flex-wrap md:justify-end gap-2 text-xs font-bold">
+                                <button type="button" onclick="profileMenuOpen = false; currentTab = 'replays'; renderApp();" ${isReplayActive ? 'aria-current="page"' : ''} class="px-3 py-2 rounded-xl ${isReplayActive ? 'bg-cyan-200 text-cyan-950 ring-2 ring-amber-200' : 'bg-cyan-50 text-cyan-950 hover:bg-white'}">🎬 คลิปย้อนหลัง (${replayCount})</button>
+                                <button type="button" onclick="toggleProfileMenu(false); openChangePasswordModal()" class="px-3 py-2 rounded-xl bg-sage-100 hover:bg-white text-earth-800">เปลี่ยนรหัสผ่าน</button>
+                                <button type="button" onclick="handleLogout()" class="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/40">ออกจากระบบ</button>
+                            </div>
                         </div>
                     </div>
-                    <nav class="bg-white/95 backdrop-blur border-t border-cream-200">
-                        <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2 sm:py-2.5 grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2 text-xs font-bold">
+                    </div>
+                    <nav class="vocp-menu" aria-label="เมนูหลัก">
+                        <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2 grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 text-xs font-bold">
                             ${navItems.map(item => `
-                                <button type="button" onclick="goTab('${item.id}')" class="px-2.5 sm:px-4 py-2 rounded-xl text-left sm:whitespace-nowrap leading-tight transition ${currentTab === item.id ? item.activeCls : item.idleCls}">
-                                    ${item.label}
-                                </button>
+                                <button type="button" onclick="profileMenuOpen = false; goTab('${item.id}')" ${currentTab === item.id ? 'aria-current="page"' : ''} style="--tone:${VOCP_TONES[item.id] || '#EAF4F0'}" class="vocp-tab px-2.5 sm:px-3 py-1.5 rounded-xl text-left sm:whitespace-nowrap leading-tight transition">${currentTab === item.id ? '◆ ' : ''}${item.label}</button>
                             `).join('')}
                         </div>
                     </nav>
@@ -5648,6 +5712,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     ${role !== 'student' && serverOutdated() ? `<div class="mb-4 p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-900 text-xs font-semibold">⚠️ ${escapeHTML(OUTDATED_MSG)}<div class="font-normal mt-1">เวอร์ชันที่เซิร์ฟเวอร์ใช้อยู่: ${escapeHTML(serverVersion || 'เก่ากว่า 27 พ.ย. 2569')} • ต้องการ: ${REQUIRED_SERVER_VERSION}</div></div>` : ''}
                     ${tabContent}
                 </main>
+                <footer class="max-w-7xl w-full mx-auto px-3 sm:px-4 pb-16">${vocpLotus('w-24')}</footer>
             </div>
             `;
         }
