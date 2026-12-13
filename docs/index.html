@@ -398,7 +398,7 @@
         let lastServerJson = '';
 
         // เวอร์ชัน Lms.gs ขั้นต่ำที่หน้าเว็บนี้ต้องการ (ตรงกับ LMS_VERSION ใน Apps Script)
-        const REQUIRED_SERVER_VERSION = '2026-12-05';
+        const REQUIRED_SERVER_VERSION = '2026-12-13';
         let serverVersion = null; // null = ยังไม่รู้, '' = เวอร์ชันเก่าที่ไม่ส่งเลขเวอร์ชัน
         function serverOutdated() { return serverVersion !== null && serverVersion < REQUIRED_SERVER_VERSION; }
         const OUTDATED_MSG = 'Apps Script ยังเป็นเวอร์ชันเก่า — การบ้าน คะแนน และสถานะตรวจแล้วจะไม่ถูกบันทึกลง Google Sheet ผู้ดูแลระบบต้องวางไฟล์ Lms.gs ใหม่ แล้วกด จัดการการทำให้ใช้งานได้ → ✏️ → เวอร์ชันใหม่';
@@ -497,6 +497,7 @@
             pushChangesToServer();
         }
 
+        let restoringBackup = false; // Restore จากไฟล์สำรอง: ให้เซิร์ฟเวอร์เขียนทับเวลาเข้า-ออกได้
         async function pushChangesToServer() {
             const next = syncCollections(appData);
             const changes = syncDiff(syncSnapshot, next);
@@ -504,7 +505,8 @@
             syncInFlight = true;
             setSyncBadge('saving');
             try {
-                const r = await lmsCall('lmsSave', { changes });
+                const r = await lmsCall('lmsSave', restoringBackup ? { changes, restore: true } : { changes });
+                restoringBackup = false;
                 Object.keys(changes).forEach(c => {
                     syncSnapshot[c] = syncSnapshot[c] || {};
                     Object.keys(changes[c]).forEach(k => {
@@ -781,6 +783,7 @@
                 if (!confirm('ยืนยันครั้งที่ 2/2: แน่ใจหรือไม่? การ Restore ย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลดไฟล์สำรองปัจจุบันเก็บไว้ก่อน)')) return;
                 appData = data;
                 practiceLoadedFor = null;
+                restoringBackup = true;
                 saveAppData(appData);
                 showToast('Restore ข้อมูลจากไฟล์สำรองเรียบร้อยแล้ว');
                 renderApp();
@@ -800,6 +803,7 @@
                 if (!confirm('ยืนยันครั้งที่ 2/2: แน่ใจหรือไม่? การกู้คืนย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลดไฟล์สำรองปัจจุบันเก็บไว้ก่อน)')) return;
                 appData = data;
                 practiceLoadedFor = null;
+                restoringBackup = true;
                 saveAppData(appData);
                 closeModal();
                 showToast('กู้คืนข้อมูลจากไฟล์สำรองเรียบร้อยแล้ว');
@@ -1107,7 +1111,7 @@
             ensureStaffAccounts(appData);
             const nameVal = (document.getElementById(`new-${staffType}-name`)?.value || '').trim();
             const userVal = (document.getElementById(`new-${staffType}-user`)?.value || '').trim();
-            const passVal = (document.getElementById(`new-${staffType}-pass`)?.value || '').trim() || (staffType === 'teacher' ? 'P123' : Math.random().toString(36).slice(2, 8));
+            const passVal = (document.getElementById(`new-${staffType}-pass`)?.value || '').trim() || (staffType === 'teacher' ? '' : Math.random().toString(36).slice(2, 8));
             if (!nameVal || !userVal) {
                 showToast('กรุณากรอกชื่อ-ตำแหน่ง และชื่อผู้ใช้ให้ครบถ้วน', 'error');
                 return;
@@ -1681,7 +1685,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <form onsubmit="addStaffAccountEntry(event, 'teacher')" class="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-xl bg-sage-50/80 border border-sage-200">
                         <input id="new-teacher-name" type="text" placeholder="ชื่อ-ตำแหน่งอาจารย์ เช่น ผศ.ดร.สมโภช..." required class="sm:col-span-5 px-3 py-2 rounded-xl border border-cream-200 bg-white">
                         <input id="new-teacher-user" type="text" placeholder="รหัสตอน เช่น 001-01, 004-02" required class="sm:col-span-3 px-3 py-2 rounded-xl border border-cream-200 bg-white">
-                        <input id="new-teacher-pass" type="text" placeholder="รหัสผ่าน (เว้นว่าง = P123)" class="sm:col-span-2 px-3 py-2 rounded-xl border border-cream-200 bg-white">
+                        <input id="new-teacher-pass" type="text" placeholder="รหัสผ่าน (เว้นว่าง = ค่าเริ่มต้น)" class="sm:col-span-2 px-3 py-2 rounded-xl border border-cream-200 bg-white">
                         <button type="submit" class="sm:col-span-2 px-3 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">+ เพิ่มอาจารย์</button>
                     </form>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -1860,6 +1864,21 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         };
 
         // ข้อมูลโปรแกรมกิจกรรมวิปัสสนาในชีวิตประจำวัน 28 วัน (เรียบเรียงโดย รศ. ดร.ประยูร สุยะใจ พ.ย. 2569)
+        // หมายเหตุประกอบวันที่ 18 (เอกสาร 13.12.69)
+        const HINDRANCES = [
+            ['กามฉันทะ', 'ความพอใจ ติดใจ หรืออยากได้ความเพลิดเพลินในรูป เสียง กลิ่น รส และสัมผัสที่น่ารื่นรมย์'],
+            ['พยาบาท', 'ความโกรธ ขุ่นเคือง ไม่พอใจ หรือคิดร้ายและอยากผลักไสสิ่งที่ไม่ถูกใจ'],
+            ['ถีนมิทธะ', 'ความหดหู่ ท้อถอย เซื่องซึม และง่วงเหงาหาวนอน ทำให้จิตใจอ่อนแอและไม่แจ่มใส'],
+            ['อุทธัจจกุกกุจจะ', 'ความฟุ้งซ่าน ว้าวุ่นใจ ไม่สงบ รวมถึงความรำคาญใจหรือนึกเสียใจกังวลถึงสิ่งที่ทำไปแล้วหรือยังไม่ได้ทำ'],
+            ['วิจิกิจฉา', 'ความลังเลสงสัย ไม่แน่ใจในหลักธรรม คำสอน หรือการปฏิบัติ ทำให้เดินหน้าต่อได้ยาก']
+        ];
+        function renderHindrancesNote() {
+            return `<div class="p-3 rounded-xl bg-violet-50 border border-violet-200 text-violet-950 space-y-1">
+                <div class="font-bold">📌 หมายเหตุ: นิวรณ์ทั้ง 5 ประการ</div>
+                <ul class="list-disc pl-5 space-y-1">${HINDRANCES.map(([k, v]) => `<li><b>${k}:</b> ${v}</li>`).join('')}</ul>
+            </div>`;
+        }
+
         const VIPASSANA_28_DAYS_PROGRAM = [
             // สัปดาห์ที่ 1: รู้กายในกิจวัตร (เช้า 5 นาที เย็น 5 นาที ระหว่างวัน 3 ครั้ง ครั้งละประมาณ 1 นาที)
             { day: 1, week: 1, title: 'เริ่มอย่างพอดี', timeHint: 'เช้า 5 น. • เย็น 5 น. • ระหว่างวัน 3 ครั้ง (ครั้งละ ~1 น.)', intent: 'จัดเงื่อนไขที่ทำซ้ำได้ เลือกมุมฝึกที่ไม่กีดขวางทางเดิน เป้าหมายคือรู้กายที่นั่งอยู่และเริ่มกลับมาเมื่อรู้ว่าเผลอ', steps: ['นั่งเก้าอี้หรือพื้นในท่าที่มั่นคง รับรู้เท้าหรือก้นที่สัมผัสพื้นโดยไม่ต้องหาตำแหน่งพิเศษ', 'ตั้งเวลาสั้นตามกำลัง รู้สัมผัสที่ชัด หากคิดเรื่องอื่นให้รู้ว่าเผลอแล้วกลับมาที่สัมผัสเดิม', 'ช่วงเย็นทบทวนว่าท่าใดพอดีและเวลาใดทำได้จริง เลือกกิจวัตรสำหรับฝึกสั้นระหว่างวัน'], reviewQ: 'สัมผัสที่รู้ได้จริงมีลักษณะอย่างไร ต่างจากความคิดว่าเราทำได้ดีหรือทำไม่ได้อย่างไร', example: 'เท้าสัมผัสพื้นรู้สึกกดอยู่ครู่หนึ่ง จากนั้นคิดถึงงาน เมื่อรู้ว่าเผลอก็กลับมารู้เท้าอีกครั้ง' },
@@ -2084,6 +2103,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                     <span class="text-sage-800 font-semibold">${escapeHTML(activeDayObj.timeHint)}</span>
                                 </div>
                                 <p class="text-gray-800 leading-relaxed"><b>เจตนาการเรียนรู้:</b> ${escapeHTML(activeDayObj.intent)}</p>
+                                ${activeDayObj.day === 18 ? renderHindrancesNote() : ''}
                                 <div class="p-3 rounded-xl bg-white border border-cream-200 space-y-1">
                                     <div class="font-bold text-earth-800">วิธีฝึกวันนี้:</div>
                                     <ol class="list-decimal list-inside space-y-1 text-gray-700">
@@ -2234,13 +2254,14 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                 </div>
                                 <div>
                                     <label class="block font-semibold text-gray-700 mb-1">เชื่อมโยงโปรแกรมวัน (1–28 หรือ 29–30)</label>
-                                    <select id="d30-program-day" class="w-full px-3 py-2 rounded-xl border border-cream-200 bg-white">
+                                    <select id="d30-program-day" onchange="document.getElementById('d30-hindrances')?.classList.toggle('hidden', this.value !== '18')" class="w-full px-3 py-2 rounded-xl border border-cream-200 bg-white">
                                         ${VIPASSANA_28_DAYS_PROGRAM.map(d => `<option value="${d.day}" ${d.day === selectedProgram28Day ? 'selected' : ''}>วันที่ ${d.day}: ${escapeHTML(d.title)}</option>`).join('')}
                                         <option value="29">วันที่ 29: ฝึกต่อเนื่องตามแผนวันที่ 27</option>
                                         <option value="30">วันที่ 30: ฝึกต่อเนื่องและสรุปผล 30 วัน</option>
                                     </select>
                                 </div>
                             </div>
+                            <div id="d30-hindrances" class="${selectedProgram28Day === 18 ? '' : 'hidden'}">${renderHindrancesNote()}</div>
 
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                                 <div>
@@ -2366,16 +2387,24 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             return (appData.sessions || []).filter(ses => subjectOfSession(ses))
                 .slice().sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
         }
-        // ส่วนที่ 2: ทุกวิชานับ 3 ชั่วโมงเมื่อเช็กอินถึงเช็กเอาต์ครบ 3 ชั่วโมง ถ้าไม่ถึงนับตามเวลาจริง
+        // เวลาเรียนของคาบ เช่น "18:00 - 21:00 น." (ไม่ระบุ = 18:00-21:00)
+        function sessionWindow(ses) {
+            const m = toArabicDigits(String(ses?.time || '')).match(/(\d{1,2})[:.](\d{2})\D+(\d{1,2})[:.](\d{2})/);
+            const a = m ? Number(m[1]) * 60 + Number(m[2]) : 1080, b = m ? Number(m[3]) * 60 + Number(m[4]) : 1260;
+            return b > a ? [a, b] : [1080, 1260];
+        }
+        function minutesToClock(v) { return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`; }
+        // ส่วนที่ 2: นับอัตโนมัติตามเวลาที่อยู่ในชั้นเรียน ภายในเวลาเรียนของคาบ (18:00-21:00 น. = 3 ชั่วโมง) สูงสุดคาบละ 3 ชั่วโมง
         function classPracticeRows(sid) {
             return classSessionsForPractice().map(ses => {
                 const rec = attRecord(sid, ses.id);
                 const a = parseClockMinutes(rec.checkInTime), b = parseClockMinutes(rec.checkOutTime);
                 let mins = 0, status = 'none';
                 if (a != null && b != null) {
-                    const d = b - a;
+                    const [w0, w1] = sessionWindow(ses);
+                    const d = Math.min(b, w1) - Math.max(a, w0);
                     mins = d > 0 ? Math.min(CLASS_PRACTICE_MAX_MIN, d) : 0;
-                    status = d >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial';
+                    status = mins >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial';
                 } else if (a != null || b != null) status = 'half';
                 return { ses, rec, mins, status };
             });
@@ -2457,23 +2486,136 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (r === 'admin' || r === 'ta') return true;
             return r === 'teacher' && canEditSessionId(sesId);
         }
-        window.staffSetClassTime = function(sid, sesId, which, value) {
-            if (!canRecordClassTime(sesId)) return denySession();
-            const key = `${sid}_${sesId}`;
-            const f = which === 'out' ? 'checkOutTime' : 'checkInTime';
-            const by = which === 'out' ? 'proxyCheckOutBy' : 'proxyCheckInBy';
-            const rec = Object.assign({}, appData.attendance[key] || {});
-            const v = String(value || '').trim();
-            if (v) { rec[f] = `${v} น.`; rec[by] = currentSession.displayName; }
-            else {
-                if (rec[f] && !rec[by] && currentSession.role !== 'admin') { showToast('ลบได้เฉพาะเวลาที่บุคลากรบันทึกแทน', 'error'); renderApp(); return; }
-                delete rec[f]; delete rec[by];
-            }
-            appData.attendance[key] = rec;
-            saveAppData(appData);
-            showToast(v ? `บันทึกเวลา${which === 'out' ? 'ออก' : 'เข้า'} ${v} น. แล้ว` : 'ลบเวลาแล้ว');
+        // ---- เช็กชื่อแทนพร้อมใส่เวลาเข้า-ออก: ทีละคนหรือหลายคน (เอกสาร 13.12.69) ----
+        // ใช้ร่วมกันทั้งสังฆมิตตา อาจารย์ TA และ Admin · เซิร์ฟเวอร์ตรวจสิทธิ์และบันทึกชื่อผู้เช็กทุกครั้ง
+        const CHECKIN_FIELDS = { in: ['checkInTime', 'proxyCheckInBy'], out: ['checkOutTime', 'proxyCheckOutBy'] };
+        let checkinPicked = new Set();   // studentId ที่ติ๊กไว้
+        let checkinPickedSession = '';
+        let checkinDraft = {};           // `${sid}_${sesId}_in|out` -> 'HH:MM' ที่พิมพ์แล้วแต่ยังไม่บันทึก
+        let checkinBulk = { in: '', out: '', overwrite: false };
+        let checkinBusy = false;
+        let checkinQuery = '';
+        function canCheckinFor(sesId) { return isSanghaUser() || canRecordClassTime(sesId); }
+        function checkinRec(sid, sesId) {
+            const k = `${sid}_${sesId}`;
+            return (isSanghaUser() ? ((appData.sangha || {}).attendance || {})[k] : (appData.attendance || {})[k]) || {};
+        }
+        function syncCheckinSession(sesId) {
+            if (checkinPickedSession === sesId) return;
+            checkinPickedSession = sesId; checkinPicked = new Set(); checkinDraft = {};
+            const [a, b] = sessionWindow((appData.sessions || []).find(x => x.id === sesId));
+            checkinBulk = { in: minutesToClock(a), out: minutesToClock(b), overwrite: false };
+        }
+        function mergeCheckinRecord(key, rec) {
+            const own = isSanghaUser() && key.indexOf(currentSession.userId + '_') === 0;
+            if (isSanghaUser()) appData.sangha.attendance[key] = rec;
+            if (isSanghaUser() && !own) return;
+            const apply = base => {
+                const o = Object.assign({}, base);
+                Object.values(CHECKIN_FIELDS).flat().forEach(f => { if (rec[f]) o[f] = rec[f]; else delete o[f]; });
+                if (rec.teacherStatus && !o.teacherStatus) ['teacherStatus', 'teacherNote', 'markedBy', 'markedAt'].forEach(f => { if (rec[f] !== undefined) o[f] = rec[f]; });
+                return o;
+            };
+            const snap = syncSnapshot && syncSnapshot.attendance;
+            const base = snap && snap[key] ? JSON.parse(snap[key]) : {};
+            appData.attendance[key] = apply(appData.attendance[key] || {});
+            if (snap) snap[key] = JSON.stringify(apply(base));
+        }
+        async function sendClassTimes(sesId, entries, onlyEmpty) {
+            if (checkinBusy) return null;
+            if (!canCheckinFor(sesId)) { denySession(); return null; }
+            if (serverVersion !== null && serverVersion < '2026-12-13') { showToast('ส่วนนี้ใช้ได้เมื่อผู้ดูแลระบบอัปเดต Apps Script เป็นเวอร์ชัน 2026-12-13', 'error'); return null; }
+            checkinBusy = true; renderApp();
+            try {
+                const r = await lmsCall('lmsSetClassTimes', { sessionId: sesId, entries, onlyEmpty: !!onlyEmpty });
+                Object.keys(r.records || {}).forEach(k => mergeCheckinRecord(k, r.records[k]));
+                return r;
+            } catch (e) {
+                if (e.auth) handleAuthExpired(e.message); else showToast(e.message || 'บันทึกไม่สำเร็จ', 'error');
+                return null;
+            } finally { checkinBusy = false; renderApp(); }
+        }
+        window.setCheckinDraft = function(sid, sesId, which, v) {
+            checkinDraft[`${sid}_${sesId}_${which}`] = v;
+            document.getElementById(`ck-save-${sid}_${sesId}`)?.classList.remove('hidden');
+        };
+        window.saveCheckinRow = async function(sid, sesId) {
+            const entry = { studentId: sid }, rec = checkinRec(sid, sesId);
+            ['in', 'out'].forEach(w => {
+                const d = checkinDraft[`${sid}_${sesId}_${w}`];
+                if (d !== undefined && d !== clockToInput(rec[CHECKIN_FIELDS[w][0]])) entry[CHECKIN_FIELDS[w][0]] = d;
+            });
+            const t = w => { const v = entry[CHECKIN_FIELDS[w][0]]; return parseClockMinutes(v !== undefined ? v : rec[CHECKIN_FIELDS[w][0]]); };
+            if (t('in') != null && t('out') != null && t('out') <= t('in')) return showToast('เวลาออกต้องหลังเวลาเข้า', 'error');
+            const r = await sendClassTimes(sesId, [entry], false);
+            if (!r) return;
+            ['in', 'out'].forEach(w => delete checkinDraft[`${sid}_${sesId}_${w}`]);
+            showToast(r.denied ? 'ล้างได้เฉพาะเวลาที่บันทึกแทนไว้ (เวลาที่นักศึกษาเช็กเอง แก้ไขได้แต่ล้างไม่ได้)' : 'บันทึกเวลาแล้ว', r.denied ? 'error' : 'success');
             renderApp();
         };
+        window.checkinNow = async function(sid, sesId, which) {
+            const d = new Date(), v = minutesToClock(d.getHours() * 60 + d.getMinutes());
+            const r = await sendClassTimes(sesId, [{ studentId: sid, [CHECKIN_FIELDS[which][0]]: v }], true);
+            if (r) showToast(r.changed ? `บันทึกเวลา${which === 'in' ? 'เข้า' : 'ออก'} ${v} น. แล้ว` : 'มีเวลานี้บันทึกไว้แล้ว', r.changed ? 'success' : 'info');
+        };
+        window.toggleCheckinPick = function(sid, on) { if (on) checkinPicked.add(sid); else checkinPicked.delete(sid); renderApp(); };
+        window.pickVisibleCheckin = function(on) {
+            document.querySelectorAll('.ck-pick').forEach(el => { if (on) checkinPicked.add(el.value); else checkinPicked.delete(el.value); });
+            renderApp();
+        };
+        window.saveBulkCheckin = async function(sesId) {
+            const ids = [...checkinPicked];
+            if (!ids.length) return showToast('กรุณาติ๊กเลือกนักศึกษาก่อน', 'error');
+            if (!checkinBulk.in && !checkinBulk.out) return showToast('กรุณาใส่เวลาเข้าหรือเวลาออก', 'error');
+            if (checkinBulk.in && checkinBulk.out && checkinBulk.out <= checkinBulk.in) return showToast('เวลาออกต้องหลังเวลาเข้า', 'error');
+            if (checkinBulk.overwrite && !confirm(`เขียนทับเวลาเดิมของนักศึกษาที่เลือก ${ids.length} คน?`)) return;
+            const entries = ids.map(studentId => {
+                const e = { studentId };
+                if (checkinBulk.in) e.checkInTime = checkinBulk.in;
+                if (checkinBulk.out) e.checkOutTime = checkinBulk.out;
+                return e;
+            });
+            const r = await sendClassTimes(sesId, entries, !checkinBulk.overwrite);
+            if (!r) return;
+            checkinPicked = new Set();
+            showToast(`บันทึกเวลาแล้ว ${r.changed} คน${r.kept ? ` · คงเวลาเดิมไว้ ${r.kept} ช่อง` : ''}`);
+            renderApp();
+        };
+        // แถบบันทึกหลายคนพร้อมกัน
+        function renderBulkCheckin(sesId) {
+            const n = checkinPicked.size, sesJs = escapeHTML(sesId);
+            const inp = 'px-3 py-2 rounded-xl border border-cream-200 bg-white font-semibold';
+            return `<div class="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-3">
+                <div><b class="text-earth-800">เช็กชื่อหลายคนพร้อมกัน</b> <span class="text-gray-600">— ติ๊กเลือกชื่อในตาราง ใส่เวลาเข้า-ออก แล้วกดบันทึก (ถ้าบันทึกเฉพาะเวลาเข้า ให้ลบเวลาออก)</span></div>
+                <div class="flex flex-wrap items-end gap-3">
+                    <label class="font-semibold">เวลาเข้าเรียน<br><input id="ck-bulk-in" type="time" value="${checkinBulk.in}" oninput="checkinBulk.in = this.value" class="${inp}"></label>
+                    <label class="font-semibold">เวลาออกเรียน<br><input id="ck-bulk-out" type="time" value="${checkinBulk.out}" oninput="checkinBulk.out = this.value" class="${inp}"></label>
+                    <button type="button" ${checkinBusy ? 'disabled' : ''} onclick="saveBulkCheckin('${sesJs}')" class="px-5 py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold disabled:opacity-60">${checkinBusy ? 'กำลังบันทึก…' : `บันทึกเวลาให้ ${n} คนที่เลือก`}</button>
+                </div>
+                <div class="flex flex-wrap items-center gap-3">
+                    <button type="button" onclick="pickVisibleCheckin(true)" class="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-semibold">☑ เลือกทุกคนที่แสดง</button>
+                    <button type="button" onclick="checkinPicked = new Set(); renderApp();" class="px-3 py-1.5 rounded-lg bg-white border border-cream-200 font-semibold">ยกเลิกที่เลือก</button>
+                    <label class="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" ${checkinBulk.overwrite ? 'checked' : ''} onchange="checkinBulk.overwrite = this.checked" class="w-4 h-4"> เขียนทับเวลาที่มีอยู่แล้ว</label>
+                </div>
+            </div>`;
+        }
+        function checkinPickBox(st) {
+            return `<input type="checkbox" class="ck-pick w-5 h-5" value="${escapeHTML(st.id)}" aria-label="เลือก ${escapeHTML(st.name || '')}" ${checkinPicked.has(st.id) ? 'checked' : ''} onchange="toggleCheckinPick(this.value, this.checked)">`;
+        }
+        // ช่องเวลาเข้า/ออกของนักศึกษาหนึ่งคน (แก้ไขได้)
+        function checkinTimeCell(sid, sesId, which) {
+            const rec = checkinRec(sid, sesId), [f, by] = CHECKIN_FIELDS[which];
+            const a = escapeHTML(sid), b = escapeHTML(sesId), dk = `${sid}_${sesId}_${which}`;
+            const v = checkinDraft[dk] !== undefined ? checkinDraft[dk] : clockToInput(rec[f]);
+            return `<div class="flex items-center gap-1.5"><input id="ck-${which}-${a}_${b}" type="time" aria-label="เวลา${which === 'in' ? 'เข้า' : 'ออก'}" value="${escapeHTML(v)}" oninput="setCheckinDraft('${a}', '${b}', '${which}', this.value)" class="px-2 py-1.5 rounded-lg border ${rec[f] ? 'border-emerald-300 bg-emerald-50 font-bold text-emerald-900' : 'border-cream-200 bg-white'}">
+                ${rec[f] || v ? '' : `<button type="button" ${checkinBusy ? 'disabled' : ''} onclick="checkinNow('${a}', '${b}', '${which}')" class="px-2 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap disabled:opacity-60">ตอนนี้</button>`}</div>
+                ${rec[by] ? `<div class="text-[11px] text-gray-500 mt-0.5">บันทึกโดย ${escapeHTML(rec[by])}</div>` : ''}`;
+        }
+        function checkinSaveButton(sid, sesId) {
+            const a = escapeHTML(sid), b = escapeHTML(sesId);
+            const dirty = ['in', 'out'].some(w => checkinDraft[`${sid}_${sesId}_${w}`] !== undefined);
+            return `<button type="button" id="ck-save-${a}_${b}" ${checkinBusy ? 'disabled' : ''} onclick="saveCheckinRow('${a}', '${b}')" class="${dirty ? '' : 'hidden'} px-3 py-1.5 rounded-lg bg-sage-700 hover:bg-sage-800 text-white font-bold whitespace-nowrap disabled:opacity-60">บันทึกเวลา</button>`;
+        }
 
         // ---- ลิงก์เอกสาร (Admin ตั้งค่า) ----
         function practiceLinks() {
@@ -2510,33 +2652,127 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             return `<a href="${escapeHTML(u)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl font-bold ${cls}">⬇️ ${escapeHTML((item && item.title) || fallbackTitle)}</a>`;
         }
 
+        // ===== ดอกบัวแห่งการภาวนา (เอกสาร 13.12.69) =====
+        // ภาพสะท้อนเฉพาะชั่วโมงการฝึกที่บันทึกไว้ — ไม่ใช่ระดับการบรรลุธรรมหรือคุณภาพจิต และไม่มีการจัดอันดับ
+        const LOTUS_STAGES = [
+            { h: 0, name: 'เมล็ดบัว', msg: 'ทุกการเดินทางเริ่มต้นที่ก้าวแรก' },
+            { h: 0, name: 'ต้นอ่อน', msg: 'เมล็ดพันธุ์แห่งสติเริ่มงอกงาม' },
+            { h: 40, name: 'ใบบัวลอยน้ำ', msg: 'ค่อย ๆ เติบโตด้วยความเพียร' },
+            { h: 80, name: 'ดอกบัวตูมเล็ก', msg: 'ทุกขณะของการฝึกมีความหมาย' },
+            { h: 120, name: 'ดอกบัวตูมใหญ่', msg: 'เดินทางมาได้ครึ่งทางแล้ว' },
+            { h: 160, name: 'ดอกบัวเริ่มแย้ม', msg: 'งอกงามไปทีละขณะ' },
+            { h: 200, name: 'ดอกบัวใกล้บาน', msg: 'อีกเพียงไม่กี่ก้าวแห่งความเพียร' },
+            { h: 240, name: 'ดอกบัวบานเต็มที่', msg: 'อนุโมทนาในความเพียรของคุณ' }
+        ];
+        function lotusStage(mins) {
+            if (!(mins > 0)) return 0;
+            let k = 1;
+            for (let i = 2; i < LOTUS_STAGES.length; i++) if (mins >= LOTUS_STAGES[i].h * 60) k = i;
+            return k;
+        }
+        let lotusUid = 0;
+        function lotusSvg(stage, size, cls = '') {
+            const u = 'lt' + (++lotusUid), g = n => `url(#${u}${n})`;
+            const petal = (x, y, len, w, deg, fill) => `<g transform="translate(${x} ${y}) rotate(${deg})"><path d="M0 0C${-w} ${-len * 0.22} ${-w * 0.95} ${-len * 0.68} 0 ${-len}C${w * 0.95} ${-len * 0.68} ${w} ${-len * 0.22} 0 0Z" fill="${fill}" stroke="#F3A6BF" stroke-width=".7"/><path d="M${-w * 0.34} ${-len * 0.3}C${-w * 0.5} ${-len * 0.5} ${-w * 0.36} ${-len * 0.7} ${-w * 0.1} ${-len * 0.82}" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".6"/></g>`;
+            const pad = (x, y, rx, ry) => `<ellipse cx="${x}" cy="${y + ry * 0.35}" rx="${rx}" ry="${ry}" fill="#5FB59A" opacity=".45"/><path d="M${x} ${y}L${x + rx * 0.5} ${y + ry * 0.87}A${rx} ${ry} 0 1 1 ${x + rx * 0.86} ${y + ry * 0.5}Z" fill="${g('m')}" stroke="#7CCDB1" stroke-width=".8"/><path d="M${x} ${y}L${x - rx * 0.7} ${y - ry * 0.35}M${x} ${y}L${x - rx * 0.15} ${y - ry * 0.8}M${x} ${y}L${x + rx * 0.6} ${y - ry * 0.45}M${x} ${y}L${x - rx * 0.55} ${y + ry * 0.55}" stroke="#fff" stroke-width="1" opacity=".5" stroke-linecap="round"/>`;
+            const drop = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${g('d')}" stroke="#9ADCEB" stroke-width=".5"/><circle cx="${x - r * 0.3}" cy="${y - r * 0.35}" r="${r * 0.3}" fill="#fff"/>`;
+            const spark = (x, y, r, c = '#FFD77A') => `<path d="M${x} ${y - r}Q${x} ${y} ${x + r} ${y}Q${x} ${y} ${x} ${y + r}Q${x} ${y} ${x - r} ${y}Q${x} ${y} ${x} ${y - r}Z" fill="${c}"/>`;
+            const stem = y => `<path d="M100 160C98 150 101 ${y + 12} 100 ${y}" stroke="${g('s')}" stroke-width="6" fill="none" stroke-linecap="round"/>`;
+            const water = `<ellipse cx="100" cy="164" rx="84" ry="20" fill="${g('w')}"/><ellipse cx="100" cy="164" rx="62" ry="13" fill="none" stroke="#fff" stroke-width="1.2" opacity=".7"/>`;
+            const pads = pad(58, 160, 34, 11) + pad(146, 164, 30, 10) + drop(48, 157, 3) + drop(150, 160, 2.6);
+            // ดอก: [องศา, ยาว, กว้าง] จากกลีบหลังไปกลีบหน้า
+            const flower = (y, back, front, k = 1) => back.map(([d, l, w]) => petal(100, y, l * k, w * k, d, g('b'))).join('') + front.map(([d, l, w]) => petal(100, y, l * k, w * k, d, g('p'))).join('');
+            const sepal = y => `<path d="M84 ${y - 7}Q100 ${y + 10} 116 ${y - 7}Q108 ${y + 4} 100 ${y + 4}Q92 ${y + 4} 84 ${y - 7}Z" fill="#8FD6BB"/>`;
+            const art = [
+                () => `<ellipse cx="100" cy="158" rx="62" ry="17" fill="#EAD9C6"/><ellipse cx="100" cy="153" rx="50" ry="11" fill="#F5E8DA"/><ellipse cx="101" cy="148" rx="25" ry="6" fill="#C9AE95" opacity=".45"/><g transform="rotate(-14 100 124)"><ellipse cx="100" cy="124" rx="22" ry="28" fill="${g('e')}"/><path d="M93 102Q100 94 107 102" fill="none" stroke="#B9826F" stroke-width="3" stroke-linecap="round"/><ellipse cx="92" cy="114" rx="5" ry="10" fill="#fff" opacity=".5"/></g>` + spark(58, 96, 7, '#FBC6D6') + spark(146, 86, 9) + spark(150, 124, 5, '#BFE9DB') + drop(62, 146, 3.2),
+                () => `<ellipse cx="100" cy="162" rx="62" ry="17" fill="#EAD9C6"/><ellipse cx="100" cy="157" rx="50" ry="11" fill="#F5E8DA"/><ellipse cx="100" cy="152" rx="15" ry="10" fill="${g('e')}"/><path d="M100 148C98 130 102 116 100 98" stroke="${g('s')}" stroke-width="6" fill="none" stroke-linecap="round"/><path d="M100 102C76 104 62 88 60 68C84 66 100 80 100 102Z" fill="${g('m')}" stroke="#7CCDB1"/><path d="M100 98C120 98 138 84 141 60C116 58 100 74 100 98Z" fill="${g('m')}" stroke="#7CCDB1"/><path d="M69 75Q86 84 97 98M133 68Q114 78 103 94" stroke="#fff" stroke-width="1.6" fill="none" opacity=".65" stroke-linecap="round"/>` + drop(80, 82, 3.6) + drop(124, 76, 3) + spark(52, 108, 6, '#FBC6D6') + spark(152, 104, 7),
+                () => water + pad(100, 140, 52, 18) + pad(50, 164, 32, 10) + pad(150, 166, 32, 10) + drop(84, 135, 4.5) + drop(114, 132, 3.2) + drop(46, 161, 2.8) + drop(155, 162, 3) + spark(60, 106, 7, '#FBC6D6') + spark(142, 100, 8),
+                () => water + pads + stem(112) + flower(114, [[-13, 46, 13], [13, 46, 13]], [[0, 50, 15]]) + sepal(112) + drop(94, 92, 2.6) + spark(144, 82, 7) + spark(58, 92, 5, '#FBC6D6'),
+                () => water + pads + stem(124) + flower(126, [[-17, 78, 22], [17, 78, 22]], [[-7, 82, 23], [7, 82, 23], [0, 80, 23]]) + sepal(124) + drop(90, 90, 3.4) + drop(112, 104, 2.6) + spark(152, 72, 8) + spark(48, 86, 6, '#FBC6D6'),
+                () => water + pads + stem(128) + flower(130, [[-34, 76, 20], [34, 76, 20], [-17, 84, 21], [17, 84, 21], [0, 86, 21]], [[-44, 60, 18], [44, 60, 18], [-22, 70, 20], [22, 70, 20], [0, 68, 21]]) + sepal(128) + drop(84, 94, 3.2) + drop(118, 100, 2.8) + spark(158, 66, 8) + spark(42, 72, 6, '#FBC6D6'),
+                () => water + pads + stem(130) + flower(133, [[-58, 78, 20], [58, 78, 20], [-38, 86, 21], [38, 86, 21], [-19, 92, 22], [19, 92, 22], [0, 94, 22]], [[-68, 60, 17], [68, 60, 17], [-44, 66, 19], [44, 66, 19], [-21, 66, 20], [21, 66, 20], [0, 64, 21]]) + drop(76, 96, 3.2) + drop(124, 102, 3) + drop(100, 88, 2.4) + spark(164, 56, 8) + spark(36, 60, 7, '#FBC6D6'),
+                () => `<circle cx="100" cy="96" r="92" fill="${g('g')}"/>` + Array.from({ length: 12 }, (_, i) => `<path d="M100 96L96 6L104 6Z" fill="#FFE29A" opacity=".5" transform="rotate(${i * 30} 100 96)"/>`).join('') + water + pads + stem(132)
+                    + flower(136, [[-80, 80, 18], [80, 80, 18], [-60, 90, 20], [60, 90, 20], [-40, 96, 21], [40, 96, 21], [-20, 100, 22], [20, 100, 22], [0, 102, 22]], [])
+                    + `<ellipse cx="100" cy="92" rx="21" ry="15" fill="#FFE08A"/><ellipse cx="100" cy="88" rx="16" ry="9" fill="#FFEFB8"/>` + [[-8, 87], [0, 85], [8, 87], [-4, 91], [5, 91]].map(([a, b]) => `<circle cx="${100 + a}" cy="${b}" r="1.8" fill="#E0A93B"/>`).join('')
+                    + flower(138, [], [[-84, 66, 16], [84, 66, 16], [-62, 64, 18], [62, 64, 18], [-38, 60, 19], [38, 60, 19], [-15, 54, 18], [15, 54, 18]])
+                    + drop(70, 104, 3.2) + drop(132, 106, 3.2) + drop(100, 118, 2.6) + spark(168, 46, 10) + spark(32, 48, 9) + spark(100, 16, 8) + spark(178, 108, 6) + spark(22, 108, 6)
+            ][stage]();
+            return `<svg viewBox="0 0 200 200" width="${size}" height="${size}" class="${cls}" role="img" aria-label="${LOTUS_STAGES[stage].name}" xmlns="http://www.w3.org/2000/svg"><defs>
+                <linearGradient id="${u}p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F9A9C4"/><stop offset=".5" stop-color="#FDD3E0"/><stop offset="1" stop-color="#FFF4F7"/></linearGradient>
+                <linearGradient id="${u}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7A9C3"/><stop offset=".6" stop-color="#FBCBDA"/><stop offset="1" stop-color="#FDE3EB"/></linearGradient>
+                <radialGradient id="${u}m" cx=".38" cy=".28" r=".85"><stop offset="0" stop-color="#D6F6E9"/><stop offset=".6" stop-color="#A3E0C9"/><stop offset="1" stop-color="#78C9AC"/></radialGradient>
+                <linearGradient id="${u}s"><stop offset="0" stop-color="#A9E2CC"/><stop offset="1" stop-color="#6FC0A3"/></linearGradient>
+                <radialGradient id="${u}e" cx=".35" cy=".28" r=".85"><stop offset="0" stop-color="#F6D5C6"/><stop offset=".6" stop-color="#D9A48F"/><stop offset="1" stop-color="#B9826F"/></radialGradient>
+                <radialGradient id="${u}d" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#BDEBF5"/></radialGradient>
+                <linearGradient id="${u}w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DDF4FA"/><stop offset="1" stop-color="#BFE6F0"/></linearGradient>
+                <radialGradient id="${u}g"><stop offset="0" stop-color="#FFE9A8" stop-opacity=".95"/><stop offset=".6" stop-color="#FFF1C9" stop-opacity=".7"/><stop offset="1" stop-color="#FFF8E5" stop-opacity="0"/></radialGradient>
+            </defs>${art}</svg>`;
+        }
         function renderPracticeSummary(sid, isSelf) {
             const t = practiceTotals(sid);
             const done = t.total >= t.target;
-            const pct = Math.min(100, Math.round(t.total / t.target * 100));
-            const box = (label, mins, cls, sub) => `<div class="p-3 rounded-xl border ${cls}"><div class="text-[11px] text-gray-600">${label}</div><div class="text-base font-bold">${fmtHM(mins)}</div><div class="text-[11px] text-gray-600">≈ ${fmtDays(mins)} วัน${sub ? ` • ${sub}` : ''}</div></div>`;
+            const k = lotusStage(t.total), stage = LOTUS_STAGES[k];
+            const raw = Math.min(100, t.total / t.target * 100);
+            const pct = done ? 100 : Math.floor(raw);
+            const R = 52, C = 2 * Math.PI * R;
+            const left = `อีก ${fmtDays(t.remain)} วัน (${fmtHM(t.remain).replace('ชม.', 'ชั่วโมง')})`;
+            const st = isSelf ? null : (appData.students || []).find(x => x.id === sid);
+            const message = done
+                ? `<div class="text-sm font-bold">🪷✨ ครบ ${PRACTICE_TARGET_DAYS} วันแล้ว อนุโมทนา สาธุ 😃🙏</div><div class="mt-1">${stage.msg} บันทึกการฝึกต่อได้ตามปกติ</div>`
+                : k === 0
+                    ? `<div class="text-sm font-bold">🪷 วันนี้เป็นวันเริ่มต้นของการเติบโต</div><div class="mt-1">อีก ${PRACTICE_TARGET_DAYS} วันแห่งการฝึกฝน รอให้คุณค่อย ๆ เดินไปด้วยใจที่มีสติ</div>`
+                    : `<div class="text-sm font-bold">🌿 ${stage.msg}</div><div class="mt-1">${left} จะครบตามเกณฑ์ ค่อย ๆ ฝึก ค่อย ๆ รู้ ด้วยใจที่อ่อนโยนต่อตนเอง</div>`;
+            const card = (icon, alt, label, mins, sub, box, badge) => `<div class="p-4 rounded-2xl border flex items-center gap-3" style="${box}">
+                    <div class="w-16 h-16 shrink-0 rounded-full flex items-center justify-center text-3xl leading-none" style="${badge}" role="img" aria-label="${alt}">${icon}</div>
+                    <div class="min-w-0"><div class="font-semibold text-gray-700">${label}</div><div class="text-lg font-bold text-earth-800">${fmtHM(mins)}</div><div class="text-[11px] text-gray-600">≈ ${fmtDays(mins)} วัน • ${sub}</div></div>
+                </div>`;
             return `
-            <div class="bg-white p-5 rounded-2xl border-2 ${done ? 'border-emerald-300' : 'border-sage-200'} space-y-4">
-                <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-                    <div>
-                        <h2 class="text-lg font-bold text-earth-800">สรุปชั่วโมงปฏิบัติธรรมสะสม${isSelf ? 'ของฉัน' : ''}</h2>
-                        <p class="text-gray-500">รวม 3 ส่วน ไม่น้อยกว่า ${PRACTICE_TARGET_DAYS} วัน (8 ชั่วโมง = 1 วัน = ${PRACTICE_TARGET_DAYS * 8} ชั่วโมง)</p>
+            <div class="p-5 sm:p-6 rounded-3xl border-2 space-y-5" style="background:linear-gradient(160deg,#FFF6F9 0%,#FFFFFF 45%,#F1FBF7 100%);border-color:${done ? '#F2CF74' : '#F7CFDC'}">
+                <div class="text-center">
+                    <h2 class="text-xl sm:text-2xl font-bold text-earth-800">🪷 เส้นทางแห่ง<span class="inline-block">การภาวนาของ${isSelf ? 'ฉัน' : escapeHTML(st ? st.name : 'นักศึกษา')}</span></h2>
+                    <p class="text-sm text-gray-600 mt-1">ทุกขณะที่มีสติ คือการดูแลใจให้เติบโต</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                    <div class="flex flex-col items-center text-center">
+                        ${lotusSvg(k, 220, 'max-w-full')}
+                        <div class="text-base font-bold" style="color:#B4436C">${stage.name}</div>
                     </div>
-                    <div class="text-right">
-                        <div class="text-2xl font-bold ${done ? 'text-emerald-700' : 'text-sage-800'}">${fmtDays(t.total)} / ${PRACTICE_TARGET_DAYS} วัน</div>
-                        <div class="text-gray-600">${fmtHM(t.total)}</div>
+                    <div class="flex flex-col items-center gap-3">
+                        <div class="relative w-40 h-40">
+                            <svg viewBox="0 0 120 120" class="w-full h-full" role="img" aria-label="ความก้าวหน้า ${pct}%">
+                                <circle cx="60" cy="60" r="${R}" fill="none" stroke="#FBE3EB" stroke-width="11"/>
+                                ${raw > 0 ? `<circle cx="60" cy="60" r="${R}" fill="none" stroke="${done ? '#E9B949' : '#EE87A9'}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - raw / 100)).toFixed(1)}" transform="rotate(-90 60 60)"/>` : ''}
+                            </svg>
+                            <div class="absolute inset-0 flex flex-col items-center justify-center"><div class="text-3xl font-bold text-earth-800">${pct}%</div><div class="text-[11px] text-gray-600">ของเกณฑ์</div></div>
+                        </div>
+                        <div class="flex flex-wrap justify-center gap-2 text-sm font-bold">
+                            <span class="px-4 py-2 rounded-full bg-white border" style="border-color:#F7CFDC;color:#B4436C">${fmtDays(t.total)} / ${PRACTICE_TARGET_DAYS} วัน</span>
+                            <span class="px-4 py-2 rounded-full bg-white border" style="border-color:#BDE6D6;color:#1B5544">${String(Math.round(t.total / 6) / 10)} / ${PRACTICE_TARGET_DAYS * 8} ชั่วโมง</span>
+                        </div>
                     </div>
                 </div>
-                <div class="h-3 rounded-full bg-cream-100 overflow-hidden"><div class="h-full ${done ? 'bg-emerald-500' : 'bg-sage-600'}" style="width:${pct}%"></div></div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    ${box('ส่วนที่ 1 ปฏิบัติธรรมที่วิปัสสนาธุระและวัดอื่นๆ', t.p1, 'bg-sage-50 border-sage-200', `${t.retreats.length} รายการ`)}
-                    ${box('ส่วนที่ 2 ปฏิบัติธรรมในชั้นเรียน', t.p2, 'bg-teal-50 border-teal-200', `${classPracticeRows(sid).filter(x => x.mins > 0).length} คาบ`)}
-                    ${box('ส่วนที่ 3 วิปัสสนาในชีวิตประจำวัน', t.p3, 'bg-cream-50 border-cream-200', `${t.d30.length} รอบ`)}
+                <div>
+                    <div class="grid grid-cols-8 items-end">${LOTUS_STAGES.map((x, i) => `<div class="flex justify-center" style="${i <= k ? '' : 'opacity:.35;filter:grayscale(.7)'}" title="${x.name}">${lotusSvg(i, i === k ? 46 : 34, 'max-w-full')}</div>`).join('')}</div>
+                    <div class="h-3 rounded-full overflow-hidden mt-1" style="background:#FBE3EB"><div class="h-full rounded-full" style="width:${lotusBarPct(t.total)}%;background:${done ? 'linear-gradient(90deg,#F6A8C1,#F2CF74)' : 'linear-gradient(90deg,#A3E0C9,#F6A8C1)'}"></div></div>
+                    <div class="grid grid-cols-8 text-center text-[10px] text-gray-600 mt-1">${LOTUS_STAGES.map((x, i) => `<div class="${i === k ? 'font-bold text-earth-800' : ''}">${i === 0 ? '0' : i === 1 ? '1+' : x.h}</div>`).join('')}</div>
+                    <div class="text-center text-[10px] text-gray-500">ชั่วโมงสะสม</div>
                 </div>
-                ${done
-                    ? `<div class="p-4 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-sm font-bold text-center">ครบ ${PRACTICE_TARGET_DAYS} วันแล้ว อนุโมทนา สาธุ 😃🙏 <span class="block text-xs font-semibold mt-1">บันทึกต่อได้ตามปกติ</span></div>`
-                    : `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold text-center">ยังขาดอีก ${fmtDays(t.remain)} วัน (${fmtHM(t.remain)}) จึงจะครบ ${PRACTICE_TARGET_DAYS} วัน</div>`}
+                <div class="p-4 rounded-2xl border text-center" style="${done ? 'background:#FFF8E1;border-color:#F2CF74;color:#7A5200' : 'background:#F1FBF7;border-color:#BDE6D6;color:#1B5544'}">${message}</div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    ${card('<span class="text-2xl">🛕🌳</span>', 'วัดและต้นโพธิ์', 'ส่วนที่ 1 ปฏิบัติธรรมที่วิปัสสนาธุระและวัดอื่น ๆ', t.p1, `${t.retreats.length} รายการ`, 'background:#EEFAF5;border-color:#BDE6D6', 'background:#D3F2E6')}
+                    ${card('🧘', 'คนนั่งสมาธิ', 'ส่วนที่ 2 ปฏิบัติธรรมในชั้นเรียน', t.p2, `${classPracticeRows(sid).filter(x => x.mins > 0).length} คาบ`, 'background:#EFF8FE;border-color:#BFE0F5', 'background:#D6ECFA')}
+                    ${card('<span class="flex flex-col items-center"><span class="text-2xl leading-none">🌱</span><span class="text-2xl leading-none -mt-1">🤲</span></span>', 'ต้นอ่อนในอุ้งมือ', 'ส่วนที่ 3 วิปัสสนาในชีวิตประจำวัน', t.p3, `${t.d30.length} รอบ`, 'background:#FFFBEA;border-color:#F3E3A6', 'background:#FFF1C2')}
+                </div>
+                <p class="text-center text-[11px] text-gray-500">รวม 3 ส่วน ไม่น้อยกว่า ${PRACTICE_TARGET_DAYS} วัน (8 ชั่วโมง = 1 วัน) · ภาพดอกบัวแสดงเฉพาะชั่วโมงการฝึกที่บันทึกไว้ ไม่ได้บอกระดับการบรรลุธรรมหรือคุณภาพจิต</p>
             </div>`;
+        }
+        // ตำแหน่งแถบให้ตรงกับดอกบัวแต่ละระยะ (แต่ละระยะกว้างเท่ากัน)
+        function lotusBarPct(mins) {
+            const k = lotusStage(mins), n = LOTUS_STAGES.length, mid = i => (i + 0.5) / n * 100;
+            if (k === 0) return 0;
+            if (k === n - 1) return 100;
+            const a = k === 1 ? 0 : LOTUS_STAGES[k].h * 60, b = LOTUS_STAGES[k + 1].h * 60;
+            return mid(k) + (mid(k + 1) - mid(k)) * Math.min(1, (mins - a) / (b - a));
         }
 
         function renderPracticeGuide() {
@@ -2654,7 +2890,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <div>
                         <span class="inline-block px-3 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold mb-1">ส่วนที่ 2</span>
                         <h3 class="text-base font-bold text-earth-800">ปฏิบัติธรรมในชั้นเรียน</h3>
-                        <p class="text-gray-500">ทุกวิชานับ 3 ชั่วโมง เมื่อเช็กอินเข้าเรียนถึงเช็กเอาต์รวมได้ 3 ชั่วโมง · ถ้าไม่ถึงนับตามเวลาเข้า-ออกจริง${staff ? ' · อาจารย์ Admin และ TA บันทึกเวลาแทน/ย้อนหลังได้ในตารางนี้' : ' · ถ้าลืมเช็กชื่อ แจ้งอาจารย์หรือ TA ให้บันทึกย้อนหลังได้'}</p>
+                        <p class="text-gray-500">ระบบนับให้อัตโนมัติตามเวลาเข้า-ออกเรียน ภายในเวลาเรียน 18:00–21:00 น. = 3 ชั่วโมง · เข้าสายหรือออกก่อนนับตามเวลาจริง${staff ? ' · อาจารย์ Admin และ TA บันทึกเวลาแทน/ย้อนหลังได้ในตารางนี้' : ' · ถ้าลืมเช็กชื่อ แจ้งอาจารย์หรือ TA ให้บันทึกย้อนหลังได้'}</p>
                     </div>
                     <div class="px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 font-bold text-teal-900">รวม ${fmtHM(total)} (≈ ${fmtDays(total)} วัน)</div>
                 </div>
@@ -2670,7 +2906,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                 const cell = (which) => {
                                     const f = which === 'out' ? 'checkOutTime' : 'checkInTime';
                                     const by = which === 'out' ? x.rec.proxyCheckOutBy : x.rec.proxyCheckInBy;
-                                    if (can) return `<input type="time" value="${clockToInput(x.rec[f])}" onchange="staffSetClassTime('${sidJs}', '${sesJs}', '${which}', this.value)" class="px-2 py-1 rounded-lg border border-cream-200 bg-white">${by ? `<div class="text-[10px] text-gray-500">บันทึกโดย ${escapeHTML(by)}</div>` : ''}`;
+                                    if (can) return checkinTimeCell(sid, x.ses.id, which);
                                     return `${escapeHTML(x.rec[f] || '-')}${by ? `<div class="text-[10px] text-gray-500">(${escapeHTML(by)} บันทึกแทน)</div>` : ''}`;
                                 };
                                 return `<tr class="align-top">
@@ -2678,7 +2914,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                     <td class="p-2.5">${cell('in')}</td>
                                     <td class="p-2.5">${cell('out')}</td>
                                     <td class="p-2.5 font-bold ${x.mins ? 'text-teal-800' : 'text-gray-400'}">${x.mins ? fmtHM(x.mins) : '-'}</td>
-                                    <td class="p-2.5">${statusPill(x)}</td>
+                                    <td class="p-2.5 space-y-1">${statusPill(x)}${can ? checkinSaveButton(sid, x.ses.id) : ''}</td>
                                 </tr>`;
                             }).join('')}
                         </tbody>
@@ -3191,31 +3427,6 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             saveAppData(appData);
         };
 
-        // อาจารย์ช่วยเช็กชื่อเข้า/ออกแทนนักศึกษา (บันทึกเวลาปัจจุบัน + ชื่ออาจารย์) · กดซ้ำ = ยกเลิกเวลาที่อาจารย์เช็กแทน
-        window.teacherProxyCheck = function(sid, sesId, which) {
-            if (!canEditSessionId(sesId)) return denySession();
-            const key = `${sid}_${sesId}`;
-            const f = which === 'out' ? 'checkOutTime' : 'checkInTime';
-            const by = which === 'out' ? 'proxyCheckOutBy' : 'proxyCheckInBy';
-            const rec = Object.assign({}, appData.attendance[key] || {});
-            const st = (appData.students || []).find(x => x.id === sid) || {};
-            if (rec[f] && rec[by]) {
-                if (!confirm(`ยกเลิกเวลา${which === 'out' ? 'ออก' : 'เข้า'}เรียนที่เช็กแทน ${st.name || ''} ?`)) return;
-                delete rec[f]; delete rec[by];
-                showToast('ยกเลิกการเช็กชื่อแทนแล้ว', 'info');
-            } else if (!rec[f]) {
-                rec[f] = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.';
-                rec[by] = currentSession.displayName;
-                if (which === 'in' && !rec.teacherStatus) {
-                    rec.teacherStatus = 'มา'; rec.markedBy = currentSession.displayName; rec.markedAt = new Date().toISOString();
-                }
-                showToast(`เช็กชื่อ${which === 'out' ? 'ออก' : 'เข้า'}เรียนแทน ${st.name || ''} (${rec[f]})`);
-            } else return;
-            appData.attendance[key] = rec;
-            saveAppData(appData);
-            renderApp();
-        };
-
         // comment ของอาจารย์ต่อการสะท้อนการเรียนรู้ประจำคาบของนักศึกษา
         window.saveReflectionComment = function(sid, sesId, inputId) {
             if (!canEditSessionId(sesId)) return denySession();
@@ -3419,7 +3630,11 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const ses = sessions.find(s => s.id === teachSessionId);
             if (!ses) return '<div class="p-8 text-center text-gray-500 rounded-xl border border-dashed border-cream-200">ไม่พบคาบเรียนของรายวิชาที่ท่านรับผิดชอบ</div>';
             const editable = canGrade() && canManageSession(ses);
+            const canTime = canRecordClassTime(ses.id); // อาจารย์ (รายวิชาของตน) TA และ Admin ใส่เวลาเข้า-ออกได้
+            syncCheckinSession(ses.id);
             const students = appData.students || [];
+            const cq = checkinQuery.trim().toLowerCase();
+            const shown = students.filter(st => !cq || [st.code, st.name, st.nickname, st.groupName, st.classGroup ? 'กลุ่ม ' + st.classGroup : ''].join(' ').toLowerCase().includes(cq));
             const counts = { 'มา': 0, 'สาย': 0, 'ลา': 0, 'ขาด': 0, '': 0 };
             let selfIn = 0, reflCount = 0;
             students.forEach(st => {
@@ -3439,36 +3654,36 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     ${editable ? `<button type="button" onclick="teacherMarkAllPresent('${sid}')" class="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0">✓ "มา" ทุกคนที่ยังไม่บันทึก</button>` : ''}
                 </div>
                 <div class="text-gray-600">${escapeHTML(ses.time || '')} • ผู้สอน: ${escapeHTML(ses.instructor || '-')}${sessionSanghaText(ses) ? ` • 🌟 สังฆมิตตา: ${escapeHTML(sessionSanghaText(ses))}` : ''}</div>
-                ${editable ? '' : `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">ดูอย่างเดียว — ${currentSession?.role === 'ta' ? 'การเช็กชื่อแทนทำได้โดยอาจารย์ผู้สอนและผู้ดูแลระบบ' : 'คาบนี้ไม่ใช่รายวิชาที่ท่านรับผิดชอบ'}</div>`}
+                ${editable ? '' : `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">${currentSession?.role === 'ta' ? 'TA ใส่และแก้ไขเวลาเข้า-ออกได้ ส่วนสถานะ มา/สาย/ลา/ขาด และหมายเหตุ บันทึกโดยอาจารย์ผู้สอนและผู้ดูแลระบบ' : 'ดูอย่างเดียว — คาบนี้ไม่ใช่รายวิชาที่ท่านรับผิดชอบ'}</div>`}
                 <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-center">
                     <div class="p-2.5 rounded-xl border bg-white text-earth-800 border-cream-200"><div class="text-[11px]">เช็กชื่อเข้าแล้ว</div><div class="text-lg font-bold">${selfIn}/${students.length}</div></div>
                     ${ATT_STATUSES.map(a => `<div class="p-2.5 rounded-xl border ${a.off}"><div class="text-[11px]">${a.v}</div><div class="text-lg font-bold">${counts[a.v] || 0}</div></div>`).join('')}
                     <div class="p-2.5 rounded-xl border bg-gray-50 text-gray-700 border-gray-200"><div class="text-[11px]">ยังไม่บันทึกสถานะ</div><div class="text-lg font-bold">${counts[''] || 0}</div></div>
                     <div class="p-2.5 rounded-xl border bg-teal-50 text-teal-900 border-teal-200"><div class="text-[11px]">ส่งสะท้อนการเรียนรู้</div><div class="text-lg font-bold">${reflCount}</div></div>
                 </div>
+                ${canTime ? renderBulkCheckin(ses.id) : ''}
+                <input id="checkin-search" type="search" value="${escapeHTML(checkinQuery)}" oninput="checkinQuery = this.value; renderApp();" placeholder="ค้นหารหัส ชื่อ ชื่อเล่น หรือกลุ่ม…" class="w-full px-4 py-3 rounded-xl border border-cream-200">
                 <div class="overflow-x-auto border border-cream-200 rounded-2xl">
                     <table class="w-full text-left border-collapse min-w-[900px]">
                         <thead><tr class="bg-sage-100 text-earth-800 border-b border-cream-200">
-                            <th class="p-3 w-10">#</th><th class="p-3">รหัส • ชื่อ-นามสกุล</th><th class="p-3">เวลาเข้า-ออก${editable ? ' (ช่วยเช็กชื่อแทน)' : ''}</th><th class="p-3">สถานะ (อาจารย์บันทึก)</th><th class="p-3">หมายเหตุ</th><th class="p-3">สะท้อนการเรียนรู้</th>
+                            <th class="p-3 w-10">${canTime ? 'เลือก' : '#'}</th><th class="p-3">รหัส • ชื่อ-นามสกุล</th><th class="p-3">เวลาเข้า-ออก${canTime ? ' (ใส่และแก้ไขได้)' : ''}</th><th class="p-3">สถานะ (อาจารย์บันทึก)</th><th class="p-3">หมายเหตุ</th><th class="p-3">สะท้อนการเรียนรู้</th>
                         </tr></thead>
                         <tbody class="divide-y divide-cream-200">
-                            ${students.map((st, i) => {
+                            ${shown.map((st, i) => {
                                 const rec = attRecord(st.id, teachSessionId);
                                 const stid = escapeHTML(st.id);
                                 const timeCell = (which, label) => {
                                     const f = which === 'out' ? 'checkOutTime' : 'checkInTime';
                                     const by = which === 'out' ? 'proxyCheckOutBy' : 'proxyCheckInBy';
-                                    if (rec[f]) return `<div class="whitespace-nowrap"><span class="font-semibold ${which === 'in' ? 'text-emerald-800' : 'text-sage-800'}">${label} ${escapeHTML(rec[f])}</span>${rec[by] ? ` <span class="text-[11px] text-amber-800">(อาจารย์เช็กแทน)</span>${editable ? ` <button type="button" onclick="teacherProxyCheck('${stid}', '${sid}', '${which}')" class="text-[11px] text-red-700 underline">ยกเลิก</button>` : ''}` : ''}</div>`;
-                                    return editable
-                                        ? `<button type="button" onclick="teacherProxyCheck('${stid}', '${sid}', '${which}')" class="px-2.5 py-1 rounded-lg border font-semibold ${which === 'in' ? 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100' : 'bg-cream-50 border-cream-200 text-earth-800 hover:bg-cream-100'}">เช็ก${label}แทน</button>`
-                                        : `<div class="text-gray-400">${label} -</div>`;
+                                    if (canTime) return `<div class="flex items-start gap-1.5"><span class="w-7 pt-1.5 font-semibold">${label}</span><div>${checkinTimeCell(st.id, ses.id, which)}</div></div>`;
+                                    return rec[f] ? `<div class="whitespace-nowrap font-semibold">${label} ${escapeHTML(rec[f])}${rec[by] ? ` <span class="text-[11px] text-amber-800">(${escapeHTML(rec[by])} บันทึกแทน)</span>` : ''}</div>` : `<div class="text-gray-400">${label} -</div>`;
                                 };
                                 const hasRefl = reflectionHasContent(rec.reflection);
                                 return `
                                 <tr class="hover:bg-cream-50/70 align-top">
-                                    <td class="p-3 text-gray-500">${i + 1}</td>
+                                    <td class="p-3 text-gray-500">${canTime ? checkinPickBox(st) : i + 1}</td>
                                     <td class="p-3 font-semibold text-earth-800">${escapeHTML(st.code)} • ${escapeHTML(st.name)}</td>
-                                    <td class="p-3 space-y-1">${timeCell('in', 'เข้า')}${timeCell('out', 'ออก')}</td>
+                                    <td class="p-3 space-y-1">${timeCell('in', 'เข้า')}${timeCell('out', 'ออก')}${canTime ? checkinSaveButton(st.id, ses.id) : ''}</td>
                                     <td class="p-3">${editable ? `<div class="flex flex-wrap gap-1.5">
                                         ${ATT_STATUSES.map(a => `<button type="button" onclick="teacherMarkAttendance('${stid}', '${sid}', '${a.v}')" class="px-3 py-1.5 rounded-lg border font-bold transition ${rec.teacherStatus === a.v ? a.on : a.off}">${a.v}</button>`).join('')}
                                     </div>` : (rec.teacherStatus ? `<span class="px-3 py-1 rounded-lg border font-bold ${(ATT_STATUSES.find(a => a.v === rec.teacherStatus) || ATT_STATUSES[0]).on}">${escapeHTML(rec.teacherStatus)}</span>` : '<span class="text-gray-400">ยังไม่บันทึก</span>')}
@@ -4126,7 +4341,6 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         let sanghaSubject = 'จว 001';
         let sanghaQuery = '';
         let sanghaHwOpen = '';
-        let sanghaBusy = '';
 
         function sanghaStudents() {
             const q = sanghaQuery.trim().toLowerCase();
@@ -4172,16 +4386,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const list = sanghaStudents();
             const all = (appData.sangha && appData.sangha.students) || [];
             const inCount = all.filter(st => (att[`${st.id}_${sanghaSessionId}`] || {}).checkInTime).length;
-            const cell = (st, field, label) => {
-                const rec = att[`${st.id}_${sanghaSessionId}`] || {};
-                const by = rec[field === 'checkInTime' ? 'proxyCheckInBy' : 'proxyCheckOutBy'] || '';
-                const busy = sanghaBusy === `${st.id}_${field}`;
-                if (rec[field]) {
-                    return `<div><span class="font-bold text-emerald-800">${escapeHTML(rec[field])}</span>${by ? `<div class="text-[11px] text-gray-500">เช็กแทนโดย ${escapeHTML(by)}</div>` : ''}
-                        ${/\(สังฆมิตตา\)/.test(by) ? `<button type="button" onclick="sanghaMark('${escapeHTML(st.id)}','${field}',false)" class="mt-1 px-2 py-1 rounded-lg bg-red-50 text-red-700 font-semibold">ล้าง</button>` : ''}</div>`;
-                }
-                return `<button type="button" ${busy ? 'disabled' : ''} onclick="sanghaMark('${escapeHTML(st.id)}','${field}',true)" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold disabled:opacity-60">${busy ? 'กำลังบันทึก…' : label}</button>`;
-            };
+            syncCheckinSession(sanghaSessionId);
             return `
             <div class="space-y-4">
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -4190,38 +4395,24 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <div class="p-3 rounded-xl bg-emerald-50 border border-emerald-200"><div class="text-gray-600">เช็กชื่อเข้าแล้ว</div><div class="text-lg font-bold text-emerald-900">${inCount} / ${all.length} คน</div></div>
                 </div>
                 <input id="sangha-search" type="search" value="${escapeHTML(sanghaQuery)}" oninput="sanghaQuery=this.value; renderApp();" placeholder="ค้นหารหัส ชื่อ ชื่อเล่น หรือกลุ่ม…" class="w-full px-4 py-3 rounded-xl border border-cream-200">
+                ${renderBulkCheckin(sanghaSessionId)}
                 <div class="overflow-x-auto border border-cream-200 rounded-xl">
-                    <table class="w-full text-left border-collapse min-w-[560px]">
-                        <thead><tr class="bg-amber-50 text-earth-800 border-b border-cream-200"><th class="p-2.5">นักศึกษา</th><th class="p-2.5">เวลาเข้า</th><th class="p-2.5">เวลาออก</th><th class="p-2.5">สถานะจากอาจารย์</th></tr></thead>
+                    <table class="w-full text-left border-collapse min-w-[640px]">
+                        <thead><tr class="bg-amber-50 text-earth-800 border-b border-cream-200"><th class="p-2.5 w-12">เลือก</th><th class="p-2.5">นักศึกษา</th><th class="p-2.5">เวลาเข้า</th><th class="p-2.5">เวลาออก</th><th class="p-2.5">สถานะจากอาจารย์</th></tr></thead>
                         <tbody class="divide-y divide-cream-200">
                             ${list.map(st => `<tr class="align-top">
+                                <td class="p-2.5">${checkinPickBox(st)}</td>
                                 <td class="p-2.5"><b>${escapeHTML(st.code)}</b> ${escapeHTML(st.name)}${st.nickname ? ` <span class="text-sage-700">(${escapeHTML(st.nickname)})</span>` : ''}</td>
-                                <td class="p-2.5">${cell(st, 'checkInTime', 'เช็กเข้า')}</td>
-                                <td class="p-2.5">${cell(st, 'checkOutTime', 'เช็กออก')}</td>
+                                <td class="p-2.5">${checkinTimeCell(st.id, sanghaSessionId, 'in')}</td>
+                                <td class="p-2.5">${checkinTimeCell(st.id, sanghaSessionId, 'out')}<div class="mt-1">${checkinSaveButton(st.id, sanghaSessionId)}</div></td>
                                 <td class="p-2.5">${escapeHTML((att[`${st.id}_${sanghaSessionId}`] || {}).teacherStatus || '-')}</td>
                             </tr>`).join('')}
                         </tbody>
                     </table>
                 </div>
-                <p class="text-gray-500">ล้างได้เฉพาะเวลาที่สังฆมิตตาเช็กแทนไว้ สถานะ มา/สาย/ลา/ขาด บันทึกโดยอาจารย์ผู้สอน</p>
+                <p class="text-gray-500">เพิ่มและแก้ไขเวลาได้ทุกคน ล้างได้เฉพาะเวลาที่สังฆมิตตาบันทึกไว้ ระบบคิดชั่วโมงปฏิบัติธรรมในชั้นเรียนให้อัตโนมัติจากเวลาเข้า-ออก สถานะ มา/สาย/ลา/ขาด บันทึกโดยอาจารย์ผู้สอน</p>
             </div>`;
         }
-
-        window.sanghaMark = async function(studentId, field, on) {
-            if (!isSanghaUser() || sanghaBusy) return;
-            sanghaBusy = `${studentId}_${field}`; renderApp();
-            try {
-                const value = on ? new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.' : '';
-                const r = await lmsCall('lmsSanghaAttendance', { studentId, sessionId: sanghaSessionId, field, value });
-                appData.sangha.attendance[`${studentId}_${sanghaSessionId}`] = r.record;
-                showToast(on ? `บันทึก${field === 'checkInTime' ? 'เวลาเข้า' : 'เวลาออก'} ${value} แล้ว` : 'ล้างเวลาแล้ว');
-            } catch (e) {
-                if (e.auth) { handleAuthExpired(e.message); return; }
-                showToast(e.message || 'บันทึกไม่สำเร็จ', 'error');
-            } finally {
-                sanghaBusy = ''; renderApp();
-            }
-        };
 
         function renderSanghaHomework() {
             const asgs = sortAssignments((appData.assignments || []).filter(a => a.subject === sanghaSubject));
@@ -4510,13 +4701,32 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         }
 
         // ----- Admin: เพิ่ม / แก้ไข / ลบ ตารางสอน -----
-        const SESSION_TYPES = ['ทฤษฎีและฝึกทักษะ', 'Onsite / ห้องเรียน', 'ปฏิบัติธรรม', 'ปฐมนิเทศ', 'สอบ / ประเมินผล', 'อื่น ๆ'];
+        const SESSION_TYPES = ['Online', 'Onsite', 'ทฤษฎีและฝึกทักษะ', 'ปฏิบัติธรรม', 'ปฐมนิเทศ', 'สอบ / ประเมินผล', 'อื่น ๆ'];
+        const ONLINE_PLACE = 'Zoom ID: 954 258 8616 (Pass: 2569)';
+        function isOnsiteSession(ses) { return /onsite/i.test(`${ses?.type || ''} ${ses?.title || ''}`); }
+        // คาบ Onsite ไม่แสดงห้องเรียน A103 และ Zoom ID (เอกสาร 13.12.69) — ถ้า Admin พิมพ์สถานที่อื่นไว้ ให้แสดงตามนั้น
+        function sessionPlace(ses) {
+            const loc = String(ses?.location || '').trim();
+            if (ses?.type === 'Online') return loc || ONLINE_PLACE;
+            if (isOnsiteSession(ses)) return !loc || /A\s*-?\s*103|zoom|954\s*258/i.test(loc) ? 'Onsite' : loc;
+            return loc;
+        }
+        window.onSessionTypeChange = function(type) {
+            const el = document.getElementById('ses-location');
+            if (!el) return;
+            const auto = !el.value.trim() || /A\s*-?\s*103|zoom|954\s*258|^onsite$/i.test(el.value.trim());
+            if (type === 'Online' && auto) el.value = ONLINE_PLACE;
+            if (type === 'Onsite') { if (auto) el.value = ''; el.placeholder = 'ไม่ต้องใส่ (ใส่ได้ถ้าเรียนที่อื่น)'; }
+            else el.placeholder = 'สถานที่ / ลิงก์';
+        };
         window.openSessionEditor = function(id) {
             if (currentSession?.role !== 'admin') return;
             const ses = (appData.sessions || []).find(s => s.id === id) || {};
             const isNew = !ses.id;
             const subj = subjectOfSession(ses);
-            const types = SESSION_TYPES.includes(ses.type) || !ses.type ? SESSION_TYPES : [ses.type, ...SESSION_TYPES];
+            const curType = isNew ? 'Online' : (ses.type === 'Onsite / ห้องเรียน' ? 'Onsite' : ses.type);
+            const types = SESSION_TYPES.includes(curType) || !curType ? SESSION_TYPES : [curType, ...SESSION_TYPES];
+            const place = isNew ? ONLINE_PLACE : (curType === 'Onsite' ? (sessionPlace(ses) === 'Onsite' ? '' : sessionPlace(ses)) : (ses.location || ''));
             const inp = 'w-full px-3 py-2 rounded-xl border border-cream-200 bg-white';
             openModal(isNew ? 'เพิ่มคาบเรียนในตารางสอน' : 'แก้ไขคาบเรียน', `
             <form onsubmit="saveSessionEdit(event, '${escapeHTML(ses.id || '')}')" class="space-y-3 text-xs">
@@ -4531,8 +4741,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     </select></div>
                 <div><label class="block font-semibold mb-1">หัวข้อ / ชื่อคาบเรียน</label><input id="ses-title" type="text" required value="${escapeHTML(ses.title || '')}" placeholder="เช่น จว 001 จิตวิทยาในพระไตรปิฎก (ครั้งที่ 11)" class="${inp}"></div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div><label class="block font-semibold mb-1">ประเภท</label><select id="ses-type" class="${inp}">${types.map(t => `<option ${t === ses.type ? 'selected' : ''}>${escapeHTML(t)}</option>`).join('')}</select></div>
-                    <div><label class="block font-semibold mb-1">สถานที่</label><input id="ses-location" type="text" value="${escapeHTML(ses.location || '')}" placeholder="Zoom / ห้องเรียน A 103" class="${inp}"></div>
+                    <div><label class="block font-semibold mb-1">ประเภท</label><select id="ses-type" onchange="onSessionTypeChange(this.value)" class="${inp}">${types.map(t => `<option ${t === curType ? 'selected' : ''}>${escapeHTML(t)}</option>`).join('')}</select></div>
+                    <div><label class="block font-semibold mb-1">สถานที่</label><input id="ses-location" type="text" value="${escapeHTML(place)}" placeholder="${curType === 'Onsite' ? 'ไม่ต้องใส่ (ใส่ได้ถ้าเรียนที่อื่น)' : 'สถานที่ / ลิงก์'}" class="${inp}"></div>
                 </div>
                 <div><label class="block font-semibold mb-1">ผู้สอน</label><input id="ses-instructor" type="text" value="${escapeHTML(ses.instructor || '')}" class="${inp}"></div>
                 <div><label class="block font-semibold mb-1">🌟 สังฆมิตตาประจำคาบ</label>
@@ -4858,7 +5068,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             ];
             const placeholderMap = {
                 student: { code: 'รหัสนักศึกษา เช่น 01-043 หรือ 01-094', pin: 'รหัสผ่าน (ค่าเริ่มต้น 1234)' },
-                teacher: { code: 'รหัสอาจารย์ (รหัสตอน) เช่น 003-01', pin: 'รหัสผ่าน (ค่าเริ่มต้น P123)' },
+                teacher: { code: 'รหัสอาจารย์ (รหัสตอน) เช่น 003-01', pin: 'รหัสผ่าน' },
                 ta: { code: 'เลือกหรือกรอกชื่อผู้ใช้ TA', pin: 'รหัสผ่าน TA' },
                 admin: { code: 'ชื่อผู้ใช้ (admin)', pin: 'รหัสผ่านผู้ดูแลระบบ' }
             };
@@ -5051,7 +5261,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                         <div class="font-bold text-sm mt-1 break-words">${escapeHTML(sessionDisplayTitle(ses))}</div>
                                         <div class="text-gray-600 mt-0.5 break-words">ผู้สอน: ${escapeHTML(ses.instructor)}</div>
                                         ${sessionSanghaText(ses) ? `<div class="text-amber-900 mt-0.5 break-words font-semibold">🌟 สังฆมิตตา: ${escapeHTML(sessionSanghaText(ses))}</div>` : ''}
-                                        <div class="text-[11px] font-semibold text-gray-700 break-words">${escapeHTML(ses.location)}</div>
+                                        <div class="text-[11px] font-semibold text-gray-700 break-words">${escapeHTML(sessionPlace(ses))}</div>
                                         ${matchedReplay?.notes ? `<div class="text-[11px] text-sage-800 break-words">รายละเอียดดูย้อนหลัง: ${escapeHTML(matchedReplay.notes)}</div>` : ''}
                                     </div>
                                     <div class="flex flex-wrap items-center gap-2 shrink-0">
