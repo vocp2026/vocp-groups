@@ -233,7 +233,7 @@ function lmsHandle_(body) {
   const user = lmsAuth_(body.token);
   switch (body.action) {
     case 'lmsLoad': return Object.assign({ ok: true, version: LMS_VERSION, session: lmsPublicSession_(user) }, lmsData_(user));
-    case 'lmsSave': return withLock_(() => lmsSave_(user, body.changes || {}));
+    case 'lmsSave': return withLock_(() => lmsSave_(user, body.changes || {}, body.restore === true));
     case 'lmsChangePassword': return withLock_(() => lmsChangePassword_(user, body.oldPassword, body.newPassword));
     case 'lmsSetEmail': return withLock_(() => lmsSetEmail_(user, body.email));
     case 'lmsSetStudentEmail': return withLock_(() => lmsSetStudentEmail_(user, body.studentId, body.email));
@@ -244,13 +244,14 @@ function lmsHandle_(body) {
     case 'lmsReset': return withLock_(() => lmsClear_(user, body.adminPassword, true));
     case 'lmsUploadMaterial': return lmsUploadMaterial_(user, body);
     case 'lmsSanghaAttendance': return withLock_(() => lmsSanghaAttendance_(user, body));
+    case 'lmsSetClassTimes': return withLock_(() => lmsSetClassTimes_(user, body));
     default: throw new Error('ไม่รู้จัก action: ' + body.action);
   }
 }
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-11d';
+const LMS_VERSION = '2026-12-13';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -501,7 +502,7 @@ function lmsPracticeLinks_(v) {
 
 /* ═════════════════════════ บันทึกการเปลี่ยนแปลง (ตรวจสิทธิ์ทีละรายการ) ═════════════════════════ */
 
-function lmsSave_(s, changes) {
+function lmsSave_(s, changes, restore) {
   const isAdmin = s.role === 'admin', uid = s.userId;
   const applied = [], skipped = [];
   const settingsNow = lmsSettings_();
@@ -536,7 +537,7 @@ function lmsSave_(s, changes) {
             const old = cur('staff')[key];
             if (old && old.role === 'admin') return skip(clientColl, key, 'admin');
             if (isDel) return put('staff', key, null);
-            const pass = String(val.password || (old || {}).password || lmsRandomPass_());
+            const pass = String(val.password || (old || {}).password || (role === 'teacher' ? LMS_TEACHER_DEFAULT_PASSWORD : lmsRandomPass_()));
             const acc = { id: key, role: role, username: String(val.username || ''), password: pass, displayName: String(val.displayName || ''),
               email: lmsEmailNorm_(val.email !== undefined ? val.email : (old || {}).email) };
             if (old && old.mustChange && pass === String(old.password)) acc.mustChange = true;
@@ -568,7 +569,18 @@ function lmsSave_(s, changes) {
           }
 
           case 'attendance': {
-            if (isAdmin) return put('attendance', key, val);
+            // เวลาเข้า-ออกที่บันทึกแทนใช้ lmsSetClassTimes_ · การบันทึกสถานะ/หมายเหตุจากหน้าที่เปิดค้างไว้ต้องไม่ทับหรือลบเวลาที่คนอื่นเพิ่งเช็ก
+            if (isAdmin) {
+              const old = cur('attendance')[key];
+              if (isDel || restore || !old) return put('attendance', key, val);
+              const next = Object.assign({}, val);
+              [['checkInTime', 'proxyCheckInBy'], ['checkOutTime', 'proxyCheckOutBy']].forEach(([f, by]) => {
+                if (!old[f]) return;
+                next[f] = old[f];
+                if (old[by]) next[by] = old[by]; else delete next[by];
+              });
+              return put('attendance', key, next);
+            }
             if (isDel) return skip(clientColl, key);
             if (key.indexOf(uid + '_') === 0) {
               // บันทึกของตนเอง — คงผลที่อาจารย์บันทึกไว้ (สถานะ เวลาที่อาจารย์เช็กแทน และ comment)
@@ -576,7 +588,7 @@ function lmsSave_(s, changes) {
               const mine = Object.assign({}, val);
               ['teacherStatus', 'teacherNote', 'markedBy', 'markedAt', 'proxyCheckInBy', 'proxyCheckOutBy',
                 'reflectionComment', 'reflectionCommentBy', 'reflectionCommentAt'].forEach(f => { if (old[f] !== undefined) mine[f] = old[f]; else delete mine[f]; });
-              ['checkInTime', 'checkOutTime'].forEach(f => { if (old[f] && !mine[f]) mine[f] = old[f]; });
+              [['checkInTime', 'proxyCheckInBy'], ['checkOutTime', 'proxyCheckOutBy']].forEach(([f, by]) => { if (old[f] && (!mine[f] || old[by])) mine[f] = old[f]; });
               return put('attendance', key, mine);
             }
             if (s.role === 'ta') {
@@ -587,9 +599,7 @@ function lmsSave_(s, changes) {
               let changed = false;
               [['checkInTime', 'proxyCheckInBy'], ['checkOutTime', 'proxyCheckOutBy']].forEach(([f, by]) => {
                 const v = str(val[f]);
-                if (v === str(old[f])) return;
-                if (v) { next[f] = v; next[by] = s.displayName; changed = true; }
-                else if (old[by]) { delete next[f]; delete next[by]; changed = true; }
+                if (v && !old[f]) { next[f] = v; next[by] = s.displayName; changed = true; }
               });
               return changed ? put('attendance', key, next) : skip(clientColl, key, 'TA แก้ได้เฉพาะเวลาเข้า-ออก');
             }
@@ -608,9 +618,7 @@ function lmsSave_(s, changes) {
               // เช็กชื่อเข้า/ออกแทนนักศึกษา (ลบได้เฉพาะเวลาที่อาจารย์เช็กแทนไว้)
               [['checkInTime', 'proxyCheckInBy'], ['checkOutTime', 'proxyCheckOutBy']].forEach(([f, by]) => {
                 const v = str(val[f]);
-                if (v === str(old[f])) return;
-                if (v) { next[f] = v; next[by] = s.displayName; }
-                else if (old[by]) { delete next[f]; delete next[by]; }
+                if (v && !old[f]) { next[f] = v; next[by] = s.displayName; }
               });
               // comment ต่อการสะท้อนการเรียนรู้ประจำคาบ
               if (str(val.reflectionComment) !== str(old.reflectionComment)) {
@@ -891,6 +899,67 @@ function lmsSanghaAttendance_(s, body) {
   }
   lmsWriteMany_('attendance', { [key]: next }, s.username + ' (สังฆมิตตา)');
   return { ok: true, key: key, record: lmsSanghaData_([], { [key]: next }).attendance[key] };
+}
+
+/**
+ * บันทึกเวลาเข้า/ออกเรียนแทนนักศึกษา ทีละคนหรือหลายคนพร้อมกัน (เอกสาร 13/12/2569)
+ * ผู้ใช้ได้: สังฆมิตตา · TA · Admin (ทุกคาบ) · อาจารย์ (คาบของรายวิชาที่ตนรับผิดชอบ)
+ * body: { sessionId, entries: [{ studentId, checkInTime?, checkOutTime? }], onlyEmpty }
+ *   ไม่ส่งช่องใด = ไม่แตะช่องนั้น · ส่ง '' = ล้าง (Admin ล้างได้ทุกเวลา คนอื่นล้างได้เฉพาะเวลาที่บันทึกแทนไว้)
+ *   onlyEmpty = ไม่เขียนทับเวลาที่มีอยู่แล้ว (ใช้ตอนบันทึกหลายคน)
+ */
+function lmsSetClassTimes_(s, body) {
+  const sangha = lmsIsSangha_(s);
+  if (!sangha && ['teacher', 'ta', 'admin'].indexOf(s.role) < 0) throw new Error('คุณไม่มีสิทธิ์เช็กชื่อแทนนักศึกษา');
+  const sesId = String(body.sessionId || '');
+  const ses = lmsRead_('sessions').map[sesId];
+  if (!ses) throw new Error('ไม่พบคาบเรียน');
+  if (s.role === 'teacher' && !lmsCanSubject_(s, lmsSessionSubject_(ses))) throw new Error('คาบนี้ไม่ใช่รายวิชาที่ท่านรับผิดชอบ');
+  const entries = Array.isArray(body.entries) ? body.entries.slice(0, 300) : [];
+  if (!entries.length) throw new Error('กรุณาเลือกนักศึกษา');
+  const clock = v => {
+    const t = lmsArabic_(v).trim();
+    if (!t) return '';
+    const m = t.match(/^(\d{1,2})[:.](\d{2})/);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw new Error('รูปแบบเวลาไม่ถูกต้อง: ' + t.slice(0, 20));
+    return ('0' + m[1]).slice(-2) + ':' + m[2] + ' น.';
+  };
+  const students = lmsRead_('students').map, att = lmsRead_('attendance').map;
+  const label = s.displayName + (sangha ? ' (สังฆมิตตา)' : '');
+  const now = new Date().toISOString();
+  const writes = {}, records = {};
+  let changed = 0, kept = 0, denied = 0;
+  entries.forEach(e => {
+    const sid = String((e && e.studentId) || '');
+    if (!students[sid]) return;
+    const key = sid + '_' + sesId;
+    const old = writes[key] || att[key] || {};
+    const next = Object.assign({}, old);
+    let touched = false;
+    [['checkInTime', 'proxyCheckInBy'], ['checkOutTime', 'proxyCheckOutBy']].forEach(([f, by]) => {
+      if (e[f] === undefined || e[f] === null) return;
+      const v = clock(e[f]);
+      if (v === String(old[f] || '')) return;
+      if (v) {
+        if (old[f] && body.onlyEmpty) { kept++; return; }
+        next[f] = v; next[by] = label; touched = true;
+      } else {
+        const may = s.role === 'admin' || (sangha ? String(old[by] || '').indexOf('(สังฆมิตตา)') >= 0 : !!old[by]);
+        if (!may) { denied++; return; }
+        delete next[f]; delete next[by]; touched = true;
+      }
+    });
+    if (touched) {
+      // อาจารย์/Admin เช็กเข้าแทน = ตั้งสถานะ "มา" ให้ ถ้ายังไม่ได้บันทึกสถานะ
+      if (LMS_ATTENDANCE_ROLES.indexOf(s.role) >= 0 && next.checkInTime && !old.checkInTime && !next.teacherStatus) {
+        Object.assign(next, { teacherStatus: 'มา', markedBy: s.displayName, markedAt: now });
+      }
+      writes[key] = next; changed++;
+    }
+    records[key] = next;
+  });
+  if (changed) lmsWriteMany_('attendance', writes, s.username + (sangha ? ' (สังฆมิตตา)' : ' (' + s.role + ')'));
+  return { ok: true, changed: changed, kept: kept, denied: denied, records: sangha ? lmsSanghaData_([], records).attendance : records };
 }
 
 /* ═════════════════════════ อีเมล + ลืมรหัสผ่าน (เอกสารแก้ไข 3/12/2569) ═════════════════════════ */
