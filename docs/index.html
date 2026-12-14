@@ -139,7 +139,8 @@
 
     <!-- ต้นไม้แห่งการรับฟัง: ระบบฝึกให้การปรึกษา (เอกสาร 14/12/2569) -->
     <script src="counsel.js?v=20261214e"></script>
-    <script src="dash.js?v=20261214e"></script>
+    <script src="dash.js?v=20261215b"></script>
+    <script src="teachlog.js?v=20261215b"></script>
     <script>
         // =========================================================================
         // 1. ค่าคงที่และโครงสร้างข้อมูลตั้งต้น (ป.จว. รุ่นที่ 1 - ภาคเรียนที่ 1/2569)
@@ -441,7 +442,7 @@
             return d;
         }
 
-        const SYNC_ARRAYS = ['students', 'teacherAccounts', 'taAccounts', 'sessions', 'replays', 'logs', 'assignments', 'materials', 'counselTopics'];
+        const SYNC_ARRAYS = ['students', 'teacherAccounts', 'taAccounts', 'sessions', 'replays', 'logs', 'assignments', 'materials', 'counselTopics', 'teachingLog'];
         const SYNC_OBJECTS = ['attendance', 'selfAssessments', 'practiceByUser', 'courseReflections', 'submissions', 'reviews'];
 
         function syncCollections(data) {
@@ -800,7 +801,7 @@
                 if (!confirm(`ยืนยันครั้งที่ 1/2: Restore ข้อมูลจากไฟล์ "${file.name}"\nสำรองเมื่อ: ${when}\nนักศึกษา ${data.students.length} คน • ตารางเรียน ${data.sessions.length} คาบ\n\nข้อมูลปัจจุบันจะถูกแทนที่ทั้งหมด`)) return;
                 if (!confirm('ยืนยันครั้งที่ 2/2: แน่ใจหรือไม่? การ Restore ย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลดไฟล์สำรองปัจจุบันเก็บไว้ก่อน)')) return;
                 // ไฟล์สำรองก่อน 14/12/2569 ไม่มีหัวข้อการฝึก: คงการตั้งค่าปัจจุบันไว้
-                ['counselTopics', 'counselConfig', 'counselProgress'].forEach(k => { if (data[k] === undefined) data[k] = appData[k]; });
+                ['counselTopics', 'counselConfig', 'counselProgress', 'teachingLog'].forEach(k => { if (data[k] === undefined) data[k] = appData[k]; });
                 appData = data;
                 practiceLoadedFor = null;
                 restoringBackup = true;
@@ -822,7 +823,7 @@
                 if (!confirm(`ยืนยันครั้งที่ 1/2: กู้คืนข้อมูลจากไฟล์สำรอง${parsed.exportedAt ? ` (สำรองเมื่อ ${new Date(parsed.exportedAt).toLocaleString('th-TH')})` : ''}?\nข้อมูลปัจจุบันจะถูกแทนที่ทั้งหมด`)) return;
                 if (!confirm('ยืนยันครั้งที่ 2/2: แน่ใจหรือไม่? การกู้คืนย้อนกลับไม่ได้ (แนะนำให้ดาวน์โหลดไฟล์สำรองปัจจุบันเก็บไว้ก่อน)')) return;
                 // ไฟล์สำรองก่อน 14/12/2569 ไม่มีหัวข้อการฝึก: คงการตั้งค่าปัจจุบันไว้
-                ['counselTopics', 'counselConfig', 'counselProgress'].forEach(k => { if (data[k] === undefined) data[k] = appData[k]; });
+                ['counselTopics', 'counselConfig', 'counselProgress', 'teachingLog'].forEach(k => { if (data[k] === undefined) data[k] = appData[k]; });
                 appData = data;
                 practiceLoadedFor = null;
                 restoringBackup = true;
@@ -4549,6 +4550,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const pendTotal = (appData.students || []).reduce((a, s) => a + practicePendingItems(s.id).items.length, 0);
             const subTabs = [
                 ['home', '🪷 ภาพรวมงานสอน'],
+                ['teachlog', '🖊️ ลงชื่อเข้าสอน'],
                 ['attendance', '✅ เช็กชื่อนักศึกษา'],
                 ['homework', '📝 สั่งและตรวจการบ้าน'],
                 ['reflections', '💭 การสะท้อนการเรียนรู้รายคาบ'],
@@ -4559,6 +4561,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (!canGrade() && teachSubTab !== 'reflections') teachSubTab = 'homework';
             ensureTeachSubject();
             const body = teachSubTab === 'home' ? vpTeacherHome()
+                : teachSubTab === 'teachlog' ? renderTeachLog()
                 : teachSubTab === 'homework' ? renderTeachHomework()
                 : teachSubTab === 'reflections' ? renderTeachReflections()
                 : teachSubTab === 'practice' ? renderTeachPractice()
@@ -4569,7 +4572,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             <div class="space-y-5 text-xs">
                 ${teachSubTab === 'home' ? vpBanner() : `<div class="p-5 rounded-2xl vp-hero shadow-sm">
                     <h2 class="text-lg font-bold">${canGrade() ? 'งานสอนของอาจารย์ผู้สอน' : 'การบ้านของนักศึกษา (ผู้ช่วยสอนดูได้)'}</h2>
-                    <p class="text-sage-100">เช็กชื่อนักศึกษา สั่งและตรวจการบ้าน ตรวจแบบบันทึกการปฏิบัติธรรมและการให้การปรึกษา ให้ข้อคิดเห็นและคะแนนแยกรายวิชา — ทุกอย่างบันทึกลง Google Sheet ทันที</p>
+                    <p class="text-sage-100">ลงชื่อเข้าสอน เช็กชื่อนักศึกษา สั่งและตรวจการบ้าน ตรวจแบบบันทึกการปฏิบัติธรรมและการให้การปรึกษา ให้ข้อคิดเห็นและคะแนนแยกรายวิชา — ทุกอย่างบันทึกลง Google Sheet ทันที</p>
                 </div>`}
                 <div class="flex items-center vp-sub gap-2 overflow-x-auto md:flex-wrap pb-1">
                     ${subTabs.map(([id, label]) => `<button type="button" onclick="teachSubTab = '${id}'; renderApp();" class="px-4 py-2.5 rounded-xl whitespace-nowrap font-bold transition ${teachSubTab === id ? 'bg-earth-800 text-white shadow-sm' : 'bg-white text-earth-800 border border-cream-200 hover:bg-cream-100'}">${label}</button>`).join('')}

@@ -76,7 +76,7 @@ function vpGo(kind) {
     vpSideOpen = vpBellOpen = profileMenuOpen = false;
     if (kind === 'homework') { const a = vpPendingHomework()[0]; teachSubTab = 'homework'; if (a) { teachSubject = a.subject; teachAssignmentId = a.id; } return goTab('teaching'); }
     if (kind === 'reflections') { const s = vpPendingReflections()[0]; teachSubTab = 'reflections'; if (s) { teachReflSessionId = s.id; teachReflFilter = 'pending'; } return goTab('teaching'); }
-    if (kind === 'practice' || kind === 'attendance') { teachSubTab = kind; return goTab('teaching'); }
+    if (kind === 'practice' || kind === 'attendance' || kind === 'teachlog') { teachSubTab = kind; return goTab('teaching'); }
     if (kind === 'counsel') { csView = 'check'; return goTab('counseling_log'); }
     if (kind === 'backup' || kind === 'accounts' || kind === 'schedule') {
         currentTab = kind === 'schedule' ? 'overview' : 'admin_panel'; renderApp();
@@ -234,7 +234,7 @@ function vpTeacherHome() {
         ${vpStat('mint', 'group', 'นักศึกษา', n)}${vpStat('gold', 'book', 'รายวิชา', mySubjects().length)}${vpStat('coral', 'clip', 'การบ้านรอตรวจ', tasks[0].n)}${vpStat('violet', 'bubble', 'รอข้อเสนอแนะ', tasks[1].n)}
     </div>
     <div class="vp-g2">${prog('a-pond', `ปฏิบัติธรรมครบ ${PRACTICE_TARGET_DAYS} วัน`, '', d30, "vpGo('practice')")}${prog('a-bodhi', 'ต้นไม้แห่งการเกื้อกูล', 'ฝึกครบทุกชุด', tree, "csView = 'overview'; vpNav('counseling_log')")}</div>
-    <div class="vp-g2">${vpNextCard('ตารางสอนครั้งถัดไป', true, `<button type="button" class="vp-btn wide" onclick="teachSessionId = '${escapeHTML((vpNext(true) || {}).id || '')}'; vpGo('attendance')">${vpIcon('clip')}<span>เช็กชื่อนักศึกษา</span></button>`)}${vpTaskCard()}</div>`;
+    <div class="vp-g2">${vpNextCard('ตารางสอนครั้งถัดไป', true, `<button type="button" class="vp-btn wide" style="margin-bottom:.5rem" onclick="teachSessionId = '${escapeHTML((vpNext(true) || {}).id || '')}'; vpGo('teachlog')">${vpIcon('pen')}<span>ลงชื่อเข้าสอน</span></button><button type="button" class="vp-btn wide" onclick="teachSessionId = '${escapeHTML((vpNext(true) || {}).id || '')}'; vpGo('attendance')">${vpIcon('clip')}<span>เช็กชื่อนักศึกษา</span></button>`)}${vpTaskCard()}</div>`;
 }
 
 // ---------- Admin: ตั้งค่ารุ่นและภาคเรียน (บันทึกที่ courseInfo เดิม เซิร์ฟเวอร์รับเฉพาะ Admin) ----------
