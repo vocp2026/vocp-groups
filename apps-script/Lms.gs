@@ -38,6 +38,10 @@ const LMS_COLL = {
   // ลงชื่อเข้าสอนของอาจารย์และอาจารย์พิเศษ (15/12/2569)
   teachingLog: { sheet: 'LMS ลงชื่อเข้าสอน', cols: ['sessionId', 'date', 'sessionTitle', 'name', 'kind', 'org', 'topic', 'checkInTime', 'checkOutTime', 'note', 'recordedBy'],
     sheetEditable: [] },
+  // โปรไฟล์ รูป และคำอวยพรวันเกิด (เอกสาร 15/12/2569)
+  profiles: { sheet: 'LMS โปรไฟล์', cols: ['name', 'role', 'nickname', 'birthDay', 'birthMonth', 'showBirthday', 'acceptWishes'], sheetEditable: [] },
+  profilePhotos: { sheet: 'LMS รูปโปรไฟล์', cols: [], sheetEditable: [] },
+  birthdayWishes: { sheet: 'LMS คำอวยพรวันเกิด', cols: ['date'], sheetEditable: [] },
   // คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569) — ไฟล์เก็บใน Google Drive โฟลเดอร์ "LMS เอกสารประกอบการสอน" · แท็บนี้เก็บรายการและลิงก์
   materials: { sheet: 'LMS เอกสารประกอบการสอน', cols: ['subject', 'session', 'title', 'kind', 'url', 'fileName', 'addedBy', 'addedAt'],
     sheetEditable: ['session', 'title', 'url'] },
@@ -255,6 +259,11 @@ function lmsHandle_(body) {
     case 'lmsCounselSave': return withLock_(() => lmsCounselSave_(user, body));
     case 'lmsCounselDelete': return withLock_(() => lmsCounselDelete_(user, body));
     case 'lmsCounselUpload': return lmsCounselUpload_(user, body);
+    case 'lmsProfileSave': return withLock_(() => lmsProfileSave_(user, body));
+    case 'lmsPhotos': return lmsPhotos_(user, body);
+    case 'lmsWishSend': return withLock_(() => lmsWishSend_(user, body));
+    case 'lmsWishesSeen': return withLock_(() => lmsWishesSeen_(user));
+    case 'lmsWishDelete': return withLock_(() => lmsWishDelete_(user, body));
     case 'lmsTeachingSave': return withLock_(() => lmsTeachingSave_(user, body));
     case 'lmsTeachingDelete': return withLock_(() => lmsTeachingDelete_(user, body));
     case 'lmsSetClassTimes': return withLock_(() => lmsSetClassTimes_(user, body));
@@ -264,7 +273,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-15';
+const LMS_VERSION = '2026-12-15b';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -375,6 +384,7 @@ function lmsData_(s) {
       counselConfig: counsel.config,
       counselProgress: counsel.progress,
       teachingLog: lmsTeachingData_(s),
+      social: lmsSocial_(s, students, staff),
       courseInfo: settings.courseInfo,
       postAssessmentLocked: settings.postAssessmentLocked,
       practiceLinks: settings.practiceLinks,
@@ -1017,6 +1027,98 @@ function lmsSetClassTimes_(s, body) {
   });
   if (changed) lmsWriteMany_('attendance', writes, s.username + (sangha ? ' (สังฆมิตตา)' : ' (' + s.role + ')'));
   return { ok: true, changed: changed, kept: kept, denied: denied, records: sangha ? lmsSanghaData_([], records).attendance : records };
+}
+
+/* ═════════════════════════ โปรไฟล์ · คำอวยพรวันเกิด (เอกสาร 15/12/2569) ═════════════════════════
+ * profiles: key = รหัสบัญชี เก็บเฉพาะวันและเดือนเกิด (ไม่มีปี) · ค่าเริ่มต้นไม่แสดงวันเกิดและไม่รับคำอวยพร
+ * birthdayWishes: key = <ปี>_<ผู้รับ>_<ผู้ส่ง> (หนึ่งข้อความต่อผู้ส่งต่อปี แก้ไขได้ในวันเกิด) ส่งให้หน้าเว็บของผู้รับเท่านั้น
+ */
+const LMS_WISH_EMOJIS = ['🎁', '💐', '🪷', '🎂', '💛', '🙏', '🎉', '☕', '🍹'];
+const LMS_PHOTO_MAX = 40000;
+function lmsBangkokToday_() { return Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'); }
+/** วันนี้เป็นวันเกิดหรือไม่ (29 ก.พ. ฉลองวันที่ 28 ในปีที่ไม่มีวันที่ 29) */
+function lmsIsBirthday_(p, today) {
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)), d = Number(today.slice(8, 10));
+  if (!p || !p.birthDay || Number(p.birthMonth) !== m) return false;
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  return Number(p.birthDay) === d || (m === 2 && d === 28 && !leap && Number(p.birthDay) === 29);
+}
+function lmsPeople_(students, staff) {
+  const m = {};
+  (students || lmsValues_(lmsRead_('students').map)).forEach(x => { m[x.id] = { name: x.name, nickname: x.nickname || '', role: 'student' }; });
+  (staff || lmsValues_(lmsRead_('staff').map)).forEach(x => { m[x.id] = { name: x.displayName, nickname: '', role: x.role }; });
+  return m;
+}
+function lmsSocial_(s, students, staff) {
+  const uid = s.userId, people = lmsPeople_(students, staff), prof = lmsRead_('profiles').map, all = lmsRead_('birthdayWishes').map;
+  const today = lmsBangkokToday_(), year = today.slice(0, 4), p = prof[uid] || {}, mine = people[uid] || { name: s.displayName, nickname: '' };
+  const nick = id => (prof[id] ? prof[id].nickname : (people[id] || {}).nickname) || '';
+  const photoAt = id => (prof[id] || {}).photoAt || '';
+  const wishes = Object.keys(all).filter(k => all[k].to === uid).map(k => ({ id: k, fromId: all[k].from, fromName: (people[all[k].from] || {}).name || all[k].fromName,
+    emojis: all[k].emojis || [], message: all[k].message || '', date: all[k].date, at: all[k].at, photoAt: people[all[k].from] ? photoAt(all[k].from) : '' }))
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return {
+    me: { id: uid, name: mine.name, nickname: nick(uid), birthDay: Number(p.birthDay) || 0, birthMonth: Number(p.birthMonth) || 0, showBirthday: !!p.showBirthday,
+      acceptWishes: !!p.acceptWishes, photoAt: photoAt(uid), saved: !!prof[uid], birthdayToday: lmsIsBirthday_(p, today) },
+    birthdays: Object.keys(prof).filter(id => id !== uid && people[id] && prof[id].showBirthday && lmsIsBirthday_(prof[id], today)).map(id => {
+      const w = all[year + '_' + id + '_' + uid];
+      return { id: id, name: people[id].name, nickname: nick(id), role: people[id].role, day: Number(prof[id].birthDay), month: Number(prof[id].birthMonth),
+        accept: !!prof[id].acceptWishes, photoAt: photoAt(id), sent: w ? { emojis: w.emojis || [], message: w.message || '' } : null };
+    }).sort((a, b) => String(a.name).localeCompare(String(b.name))),
+    wishes: wishes,
+    hasNew: wishes.some(w => String(w.at) > String(p.wishesSeenAt || ''))
+  };
+}
+function lmsProfileSave_(s, body) {
+  const uid = s.userId, d = Number(body.birthDay) || 0, m = Number(body.birthMonth) || 0;
+  if (!d !== !m || m < 0 || m > 12 || d < 0 || Math.floor(d) !== d || Math.floor(m) !== m || (m && d > [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1])) throw new Error('วันเกิดไม่ถูกต้อง');
+  const show = body.showBirthday === true && !!d;
+  const next = Object.assign({}, lmsRead_('profiles').map[uid] || {}, { id: uid, name: s.displayName, role: s.role, nickname: lmsCut_(body.nickname, 40),
+    birthDay: d, birthMonth: m, showBirthday: show, acceptWishes: show && body.acceptWishes === true });
+  if (body.photo !== undefined && body.photo !== null) {
+    const photo = String(body.photo);
+    if (photo && (photo.length > LMS_PHOTO_MAX || !/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(photo))) throw new Error('รูปไม่ถูกต้องหรือมีขนาดใหญ่เกินไป');
+    lmsWriteMany_('profilePhotos', { [uid]: photo ? { data: photo } : null }, s.username);
+    next.photoAt = photo ? new Date().toISOString() : '';
+  }
+  lmsWriteMany_('profiles', { [uid]: next }, s.username);
+  return { ok: true, social: lmsSocial_(s) };
+}
+/** รูป: ของตนเอง ผู้ที่เกิดวันนี้และเปิดให้แสดง และผู้ที่ส่งคำอวยพรมาให้ตนเท่านั้น · อ่านเฉพาะแถวที่ต้องใช้ */
+function lmsPhotos_(s, body) {
+  const soc = lmsSocial_(s), ok = {}, out = {};
+  [soc.me.id].concat(soc.birthdays.map(b => b.id), soc.wishes.map(w => w.fromId)).forEach(id => { ok[id] = true; });
+  const want = (Array.isArray(body.ids) ? body.ids : []).map(String).filter(id => ok[id]);
+  const sh = lmsSheet_('profilePhotos'), last = sh.getLastRow();
+  if (!want.length || last < 2) return { ok: true, photos: out };
+  sh.getRange(2, 1, last - 1, 1).getDisplayValues().forEach((r, i) => {
+    const id = String(r[0]).trim();
+    if (want.indexOf(id) < 0) return;
+    try { out[id] = JSON.parse(sh.getRange(i + 2, 2).getDisplayValue()).data; } catch (e) { /* ไม่มีรูป */ }
+  });
+  return { ok: true, photos: out };
+}
+function lmsWishSend_(s, body) {
+  const to = String(body.to || ''), from = s.userId, today = lmsBangkokToday_(), p = lmsRead_('profiles').map[to];
+  if (to === from) throw new Error('ส่งคำอวยพรให้ตนเองไม่ได้');
+  if (!p || !lmsPeople_()[to] || !p.showBirthday || !p.acceptWishes) throw new Error('ท่านนี้ไม่ได้เปิดรับคำอวยพร');
+  if (!lmsIsBirthday_(p, today)) throw new Error('ส่งคำอวยพรได้เฉพาะในวันเกิด');
+  const picked = Array.isArray(body.emojis) ? body.emojis : [], emojis = LMS_WISH_EMOJIS.filter(e => picked.indexOf(e) >= 0), message = lmsCut_(body.message, 500);
+  if (!emojis.length && !message) throw new Error('กรุณาเลือกของขวัญหรือพิมพ์ข้อความ');
+  const key = today.slice(0, 4) + '_' + to + '_' + from;
+  lmsWriteMany_('birthdayWishes', { [key]: { id: key, to: to, from: from, fromName: s.displayName, emojis: emojis, message: message, date: today, at: new Date().toISOString() } }, s.username);
+  return { ok: true, social: lmsSocial_(s) };
+}
+function lmsWishesSeen_(s) {
+  const old = lmsRead_('profiles').map[s.userId];
+  if (old) lmsWriteMany_('profiles', { [s.userId]: Object.assign({}, old, { wishesSeenAt: new Date().toISOString() }) }, s.username);
+  return { ok: true, social: lmsSocial_(s) };
+}
+function lmsWishDelete_(s, body) {
+  const id = String(body.id || ''), w = lmsRead_('birthdayWishes').map[id];
+  if (w && w.to !== s.userId) throw new Error('ลบได้เฉพาะคำอวยพรที่ส่งถึงท่าน');
+  if (w) lmsWriteMany_('birthdayWishes', { [id]: null }, s.username);
+  return { ok: true, social: lmsSocial_(s) };
 }
 
 /* ═════════════════════════ ลงชื่อเข้าสอน และอาจารย์พิเศษรายคาบ (15/12/2569) ═════════════════════════
