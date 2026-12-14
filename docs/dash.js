@@ -202,6 +202,7 @@ function vpStudentDash() {
             <div class="vp-line">${vpIcon('clock')}${fmtHM(p.minutes)}</div><div class="vp-line">${vpIcon('layers')}ฝึกครบ ${topics.filter(x => p.completed[x.id]).length} จาก ${topics.length} ชุด</div>
             <button type="button" class="vp-btn" onclick="vpNav('counseling_log')">${vpIcon('headset')}<span>บันทึกการฝึก</span></button></div></section>
     </div>
+    ${sfTeacherCard()}
     <div class="vp-g2">
         ${vpNextCard('ตารางเรียนครั้งถัดไป', false, vpZoom('wide', 'เข้าห้องเรียน Zoom') + `<p class="vp-note">${vpZoomInfo()}</p>`)}
         <section class="vp-card">${vpCardHead('clip', 'การบ้านของฉัน')}<div class="vp-hw">

@@ -38,7 +38,8 @@ function sfAvatar() { return sfData && sfData.me.photoAt ? sfPhoto(sfData.me.id,
 function sfMenu() {
     if (!sfData) return '';
     return `<button type="button" class="vp-drop-row" onclick="toggleProfileMenu(false); sfOpenProfile()">${vpIcon('user')}<span>โปรไฟล์ของฉัน</span></button>
-        <button type="button" class="vp-drop-row" onclick="toggleProfileMenu(false); sfOpenInbox()">${vpIcon('bubble')}<span>กล่องข้อความแห่งการเกื้อกูล</span>${sfData.hasNew ? '<em>ใหม่</em>' : ''}</button>`;
+        <button type="button" class="vp-drop-row" onclick="toggleProfileMenu(false); sfOpenInbox()">${vpIcon('bubble')}<span>กล่องข้อความแห่งการเกื้อกูล</span>${sfData.hasNew ? '<em>ใหม่</em>' : ''}</button>${sfData.teachers ? `
+        <button type="button" class="vp-drop-row" onclick="toggleProfileMenu(false); sfOpenTeachers()">${vpIcon('teach')}<span>คณาจารย์ผู้สอน</span></button>` : ''}`;
 }
 async function sfSend(action, params) {
     if (sfBusy) return null;
@@ -67,9 +68,30 @@ function sfOpenProfile() {
             <select id="sf-m" aria-label="เดือนเกิด" onchange="sfSync()">${opt('', 'เดือน', !m)}${SF_MONTHS.map((t, i) => opt(i + 1, t, m === i + 1)).join('')}</select></div></div>
         <label class="sf-sw"><span>แสดงวันและเดือนเกิดในรุ่น<small>เมื่อถึงวันเกิด ทุกคนในระบบจะเห็นรูป ชื่อ และวันเกิดของท่านที่หน้า Dashboard</small></span><input id="sf-show" type="checkbox" role="switch" ${me.showBirthday ? 'checked' : ''} onchange="sfSync()"></label>
         <label class="sf-sw"><span>รับคำอวยพรวันเกิด<small>ใช้ได้เมื่อเปิดแสดงวันเกิด</small></span><input id="sf-acc" type="checkbox" role="switch" ${me.acceptWishes ? 'checked' : ''}></label>
-        <p class="sf-note">รูปจะแสดงที่มุมขวาบนของท่าน ในการ์ดวันเกิด (ถ้าเปิดแสดง) และข้างคำอวยพรที่ท่านส่งให้ผู้อื่น</p>
+        ${sfTeacherFields(me)}
+        <p class="sf-note">รูปจะแสดงที่มุมขวาบนของท่าน${sfIsTeacher() ? ' ในหน้าคณาจารย์ผู้สอน (ถ้าเปิดแสดง)' : ''} ในการ์ดวันเกิด (ถ้าเปิดแสดง) และข้างคำอวยพรที่ท่านส่งให้ผู้อื่น</p>
         <button type="submit" id="sf-save" class="vp-btn wide">บันทึก</button></form>`);
     sfSync();
+}
+// อาจารย์: ข้อมูลแนะนำตัวที่เลือกแสดงให้นักศึกษาเห็นได้ (ค่าเริ่มต้นไม่แสดง)
+function sfIsTeacher() { return !!(currentSession && currentSession.role === 'teacher' && sfData && sfData.teachers); }
+function sfTeacherFields(me) {
+    if (!sfIsTeacher()) return '';
+    return `<fieldset class="sf-teach"><legend>ข้อมูลอาจารย์สำหรับนักศึกษา</legend>
+        <label class="sf-sw"><span>แสดงโปรไฟล์ให้นักศึกษาเห็น<small>แสดงรูป ชื่อ รายวิชา และข้อมูลด้านล่าง ในหน้า "คณาจารย์ผู้สอน" ที่ทุกคนในระบบเปิดดูได้</small></span><input id="sf-tshow" type="checkbox" role="switch" ${me.showTeacher ? 'checked' : ''}></label>
+        <div><label class="t" for="sf-pos">ตำแหน่ง / สังกัด (ถ้ามี)</label><input id="sf-pos" type="text" maxlength="200" value="${escapeHTML(me.position || '')}"></div>
+        <div><label class="t" for="sf-exp">ความเชี่ยวชาญ (ถ้ามี)</label><input id="sf-exp" type="text" maxlength="300" value="${escapeHTML(me.expertise || '')}"></div>
+        <div><label class="t" for="sf-bio">แนะนำตัวถึงนักศึกษา (ถ้ามี)</label><textarea id="sf-bio" rows="4" maxlength="1000">${escapeHTML(me.bio || '')}</textarea></div></fieldset>`;
+}
+// หน้าคณาจารย์ผู้สอน: เฉพาะท่านที่เลือกแสดง
+function sfOpenTeachers() {
+    const list = (sfData && sfData.teachers) || [];
+    openModal('คณาจารย์ผู้สอน', `<div class="sf">${list.length ? list.map(t => `<article class="sf-msg">${sfPhoto(t.id, t.photoAt, 'mid')}<div><b>${escapeHTML(t.name)}</b>${t.subjects.map(c => `<div class="sf-note">${escapeHTML(c)} ${escapeHTML(subjectName(c))}</div>`).join('')}
+        ${t.position ? `<div>${escapeHTML(t.position)}</div>` : ''}${t.expertise ? `<div><strong>ความเชี่ยวชาญ:</strong> ${escapeHTML(t.expertise)}</div>` : ''}${t.bio ? `<p>${escapeHTML(t.bio)}</p>` : ''}</div></article>`).join('') : '<div class="vp-empty">ยังไม่มีอาจารย์ที่เปิดแสดงโปรไฟล์</div>'}</div>`);
+}
+function sfTeacherCard() {
+    const n = ((sfData && sfData.teachers) || []).length;
+    return n ? `<section class="sf-bday teach"><i class="sf-ph">${vpIcon('teach')}</i><div><b>คณาจารย์ผู้สอน</b><small>ทำความรู้จักอาจารย์ของท่าน ${n} ท่าน</small></div><button type="button" class="vp-btn" onclick="sfOpenTeachers()">ดูโปรไฟล์อาจารย์</button></section>` : '';
 }
 function sfSync() {
     const v = id => document.getElementById(id), show = v('sf-show'), acc = v('sf-acc'), has = v('sf-d').value && v('sf-m').value;
@@ -121,6 +143,7 @@ async function sfSaveProfile(ev) {
     const btn = v('sf-save'); btn.disabled = true; btn.textContent = 'กำลังบันทึก…';
     const photo = sfDraft.photo, p = { nickname: v('sf-nick').value.trim(), birthDay: d, birthMonth: m, showBirthday: v('sf-show').checked, acceptWishes: v('sf-acc').checked };
     if (photo !== undefined) p.photo = photo;
+    if (sfIsTeacher()) Object.assign(p, { showTeacher: v('sf-tshow').checked, position: v('sf-pos').value.trim(), expertise: v('sf-exp').value.trim(), bio: v('sf-bio').value.trim() });
     const r = await sfSend('lmsProfileSave', p);
     if (!r) { btn.disabled = false; btn.textContent = 'บันทึก'; return; }
     if (photo && sfData.me.photoAt) sfPhotos[sfData.me.id + '|' + sfData.me.photoAt] = photo;

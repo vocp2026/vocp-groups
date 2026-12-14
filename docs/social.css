@@ -19,5 +19,8 @@
 .sf-em i { display: block; font-style: normal; font-size: 2rem; line-height: 1.35; } .sf-em button[aria-pressed=true] { border-color: #0F6148; background: #fff; font-weight: 700; box-shadow: 0 3px 10px rgba(15,97,72,.18); }
 .sf-note { font-size: .88rem; color: #50695F; }
 .sf-msg { display: flex; gap: .9rem; padding: 1rem; border: 1px solid #CFE5DA; border-radius: 1.1rem; background: #FBFDFB; } .sf-msg > div { flex: 1; min-width: 0; line-height: 1.6; } .sf-msg p { white-space: pre-wrap; overflow-wrap: anywhere; } .sf-msg .e { font-size: 1.7rem; letter-spacing: .2rem; } .sf-msg button { color: #9B2C2C; text-decoration: underline; font-size: .85rem; }
+.sf-ph.mid { width: 5rem; height: 5rem; } .sf-ph.mid .vp-i { width: 2.4rem; height: 2.4rem; } .sf-msg { overflow-wrap: anywhere; }
+.sf-bday.teach { border-color: #CFE5DA; background: linear-gradient(100deg, #EDF8F2, #FFFBF0); }
+.sf-teach { display: grid; gap: .9rem; min-width: 0; padding: 1rem; border: 1px solid #CFE5DA; border-radius: 1.1rem; } .sf-teach legend { padding: 0 .5rem; font-weight: 700; }
 .sf-o[hidden] { display: none; } .sf-o input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
 @media (max-width: 479px) { .sf-ph.big { width: 6rem; height: 6rem; } .sf-bday .vp-btn { width: 100%; } }
