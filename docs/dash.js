@@ -102,6 +102,7 @@ function vpTasks() {
 function vpShell(navItems, content) {
     const role = currentSession.role, replays = ensureDefaultReplays(appData).length, onReplay = currentTab === 'replays';
     const tasks = vpTasks().filter(t => t.n > 0);
+    if (sfData && sfData.hasNew) tasks.unshift({ icon: 'bubble', label: 'มีคำอวยพรวันเกิดถึงท่าน', n: 'ใหม่', go: "vpSetOpen('bell', false); sfOpenInbox()" });
     return `
     <div class="vp-app">
         <header class="vp-top">
@@ -117,9 +118,10 @@ function vpShell(navItems, content) {
                 </div>
             </div>
             <div class="vp-pop">
-                <button type="button" id="profile-menu-btn" class="vp-tbtn vp-me" onclick="vpSetOpen('bell', false); toggleProfileMenu()" aria-expanded="${profileMenuOpen}" aria-controls="profile-menu" aria-label="เมนูโปรไฟล์ ${VP_ROLE[role]}"><i class="vp-ava">${vpIcon('user')}</i><span>${VP_ROLE[role]}</span>${vpIcon('down', 'vp-sm')}</button>
+                <button type="button" id="profile-menu-btn" class="vp-tbtn vp-me" onclick="vpSetOpen('bell', false); toggleProfileMenu()" aria-expanded="${profileMenuOpen}" aria-controls="profile-menu" aria-label="เมนูโปรไฟล์ ${escapeHTML(currentSession.displayName)}">${sfAvatar()}<span>${escapeHTML(currentSession.displayName)}</span>${vpIcon('down', 'vp-sm')}</button>
                 <div id="profile-menu" class="vp-drop ${profileMenuOpen ? 'is-open' : ''}">
                     <div class="vp-drop-h"><b>${escapeHTML(currentSession.displayName)}</b><small>${VP_ROLE[role]}<br>${escapeHTML(currentSession.subtitle || '')}</small></div>
+                    ${sfMenu()}
                     <button type="button" class="vp-drop-row" onclick="vpNav('replays')">${vpIcon('play')}<span>คลิปย้อนหลัง</span><em>${replays}</em></button>
                     <button type="button" class="vp-drop-row" onclick="toggleProfileMenu(false); openChangePasswordModal()">${vpIcon('key')}<span>เปลี่ยนรหัสผ่าน</span></button>
                     <button type="button" class="vp-drop-row" onclick="handleLogout()">${vpIcon('logout')}<span>ออกจากระบบ</span></button>
@@ -190,7 +192,7 @@ function vpStudentDash() {
     const uid = currentSession.userId, t = practiceTotals(uid), pct = t.target ? Math.min(100, t.total / t.target * 100) : 0;
     const ready = csReady(), topics = ready ? csActiveTopics() : [], p = ready ? csProgress(uid) : { minutes: 0, completed: {} };
     const hwl = studentPendingHomework(uid), hw = hwl.length, due = hwl.map(a => a.dueDate).filter(d => d && d >= getTodayISO()).sort()[0], late = hwl.filter(a => a.dueDate && a.dueDate < getTodayISO()).length;
-    return `${vpBanner()}<h2 class="vp-h">การเรียนรู้ของฉัน</h2>
+    return `${vpBanner()}${sfBirthdayCards()}<h2 class="vp-h">การเรียนรู้ของฉัน</h2>
     <div class="vp-g2">
         <section class="vp-grow pink"><div class="vp-art a-lotus"></div><div class="vp-grow-b"><h3>ดอกบัวแห่งการภาวนา</h3>
             <div class="vp-line">${vpIcon('check')}${fmtDays(t.total)} / ${PRACTICE_TARGET_DAYS} วัน</div><div class="vp-line">${vpIcon('clock')}${Math.round(t.total / 6) / 10} / ${PRACTICE_TARGET_DAYS * 8} ชั่วโมง</div>
@@ -212,7 +214,7 @@ function vpStudentDash() {
 function vpStaffDash() {
     const role = currentSession.role, c = appData.courseInfo || {}, term = String(c.batch || 'รุ่นที่ 1 • ภาคเรียนที่ 1/2569').split('•').pop().trim();
     const row = (icon, label, go) => `<button type="button" onclick="${go}">${vpIcon(icon)}<span>${label}</span>${vpIcon('right', 'vp-sm')}</button>`;
-    return `${vpBanner()}<div class="vp-hrow"><h2 class="vp-h">${role === 'ta' ? 'ภาพรวมผู้ช่วยสอน' : 'ภาพรวมหลักสูตร'}</h2><span class="vp-term">${escapeHTML(term)}</span></div>
+    return `${vpBanner()}${sfBirthdayCards()}<div class="vp-hrow"><h2 class="vp-h">${role === 'ta' ? 'ภาพรวมผู้ช่วยสอน' : 'ภาพรวมหลักสูตร'}</h2><span class="vp-term">${escapeHTML(term)}</span></div>
     <div class="vp-g4">
         ${vpStat('mint', 'group', 'นักศึกษา', appData.studentCount || (appData.students || []).length, 'รูป/คน')}
         ${vpStat('gold', 'cal', 'ตารางเรียน', (appData.sessions || []).length, 'ครั้ง')}
@@ -229,7 +231,7 @@ function vpTeacherHome() {
     const d30 = st.filter(s => { const t = practiceTotals(s.id); return t.total >= t.target; }).length;
     const tree = topics.length ? st.filter(s => { const p = csProgress(s.id); return topics.every(t => p.completed[t.id]); }).length : 0;
     const prog = (art, title, sub, v, go) => `<button type="button" class="vp-prow" onclick="${go}"><i class="vp-art ${art}"></i><div><h3>${title}</h3>${sub ? `<span>${sub}</span>` : ''}<b>${v} / ${n}</b>${vpBar(n ? v / n * 100 : 0)}</div></button>`;
-    return `<div class="vp-hrow start"><h2 class="vp-h">ภาพรวมงานสอน</h2><span class="vp-subj">${escapeHTML(mySubjects().map(s => s.code).join(' • '))}</span></div>
+    return `${sfBirthdayCards()}<div class="vp-hrow start"><h2 class="vp-h">ภาพรวมงานสอน</h2><span class="vp-subj">${escapeHTML(mySubjects().map(s => s.code).join(' • '))}</span></div>
     <div class="vp-g4 flat">
         ${vpStat('mint', 'group', 'นักศึกษา', n)}${vpStat('gold', 'book', 'รายวิชา', mySubjects().length)}${vpStat('coral', 'clip', 'การบ้านรอตรวจ', tasks[0].n)}${vpStat('violet', 'bubble', 'รอข้อเสนอแนะ', tasks[1].n)}
     </div>

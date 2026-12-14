@@ -115,6 +115,7 @@
     </style>
     <link rel="stylesheet" href="login.css?v=20261215a">
     <link rel="stylesheet" href="theme.css?v=20261214e">
+    <link rel="stylesheet" href="social.css?v=20261215c">
 </head>
 <body class="min-h-screen bg-cream-50 text-earth-800 antialiased selection:bg-sage-100 selection:text-sage-800">
 
@@ -139,7 +140,8 @@
 
     <!-- ต้นไม้แห่งการรับฟัง: ระบบฝึกให้การปรึกษา (เอกสาร 14/12/2569) -->
     <script src="counsel.js?v=20261214e"></script>
-    <script src="dash.js?v=20261215b"></script>
+    <script src="dash.js?v=20261215c"></script>
+    <script src="social.js?v=20261215c"></script>
     <script src="teachlog.js?v=20261215b"></script>
     <script>
         // =========================================================================
@@ -479,6 +481,7 @@
         function applyServerData(resp) {
             const data = (resp && resp.data) || {};
             lastServerJson = JSON.stringify(data);
+            sfSet(data.social); delete data.social;
             data.students = (data.students || []).map(s => enrichStudentProfile(s));
             appData = Object.assign(getDefaultAppData(), data);
             ensureDefaultReplays(appData);
@@ -601,6 +604,7 @@
         }
 
         function handleAuthExpired(msg) {
+            sfReset();
             currentSession = null;
             saveSession(null);
             showToast(msg || 'หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบใหม่', 'error');
@@ -1196,7 +1200,7 @@
         };
 
         window.handleLogout = function() {
-            csReset();
+            csReset(); sfReset();
             profileMenuOpen = vpSideOpen = vpBellOpen = false; vpWeek = null; teachSubTab = 'home';
             if (serverToken) lmsCall('lmsLogout').catch(() => {});
             currentSession = null;
