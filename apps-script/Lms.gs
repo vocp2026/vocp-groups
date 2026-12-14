@@ -39,7 +39,7 @@ const LMS_COLL = {
   teachingLog: { sheet: 'LMS ลงชื่อเข้าสอน', cols: ['sessionId', 'date', 'sessionTitle', 'name', 'kind', 'org', 'topic', 'checkInTime', 'checkOutTime', 'note', 'recordedBy'],
     sheetEditable: [] },
   // โปรไฟล์ รูป และคำอวยพรวันเกิด (เอกสาร 15/12/2569)
-  profiles: { sheet: 'LMS โปรไฟล์', cols: ['name', 'role', 'nickname', 'birthDay', 'birthMonth', 'showBirthday', 'acceptWishes'], sheetEditable: [] },
+  profiles: { sheet: 'LMS โปรไฟล์', cols: ['name', 'role', 'nickname', 'birthDay', 'birthMonth', 'showBirthday', 'acceptWishes'], sheetEditable: [] }, // ห้ามเพิ่ม/ลด cols: ตำแหน่งคอลัมน์ json ขึ้นกับจำนวนนี้
   profilePhotos: { sheet: 'LMS รูปโปรไฟล์', cols: [], sheetEditable: [] },
   birthdayWishes: { sheet: 'LMS คำอวยพรวันเกิด', cols: ['date'], sheetEditable: [] },
   // คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569) — ไฟล์เก็บใน Google Drive โฟลเดอร์ "LMS เอกสารประกอบการสอน" · แท็บนี้เก็บรายการและลิงก์
@@ -273,7 +273,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-15b';
+const LMS_VERSION = '2026-12-15c';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -1043,6 +1043,13 @@ function lmsIsBirthday_(p, today) {
   const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
   return Number(p.birthDay) === d || (m === 2 && d === 28 && !leap && Number(p.birthDay) === 29);
 }
+/** โปรไฟล์อาจารย์ที่เจ้าตัวเลือกแสดง — ทุกบทบาทเห็นเหมือนกัน (ไม่มีวันเกิด อีเมล หรือชื่อเล่น) */
+function lmsTeacherProfiles_(staff, prof) {
+  return staff.filter(x => x.role === 'teacher' && prof[x.id] && prof[x.id].showTeacher === true).map(x => {
+    const p = prof[x.id];
+    return { id: x.id, name: x.displayName, subjects: lmsTeacherSubjects_(x), position: p.position || '', expertise: p.expertise || '', bio: p.bio || '', photoAt: p.photoAt || '' };
+  }).sort((a, b) => String(a.subjects[0] || '').localeCompare(String(b.subjects[0] || '')));
+}
 function lmsPeople_(students, staff) {
   const m = {};
   (students || lmsValues_(lmsRead_('students').map)).forEach(x => { m[x.id] = { name: x.name, nickname: x.nickname || '', role: 'student' }; });
@@ -1050,6 +1057,7 @@ function lmsPeople_(students, staff) {
   return m;
 }
 function lmsSocial_(s, students, staff) {
+  staff = staff || lmsValues_(lmsRead_('staff').map);
   const uid = s.userId, people = lmsPeople_(students, staff), prof = lmsRead_('profiles').map, all = lmsRead_('birthdayWishes').map;
   const today = lmsBangkokToday_(), year = today.slice(0, 4), p = prof[uid] || {}, mine = people[uid] || { name: s.displayName, nickname: '' };
   const nick = id => (prof[id] ? prof[id].nickname : (people[id] || {}).nickname) || '';
@@ -1059,7 +1067,9 @@ function lmsSocial_(s, students, staff) {
     .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   return {
     me: { id: uid, name: mine.name, nickname: nick(uid), birthDay: Number(p.birthDay) || 0, birthMonth: Number(p.birthMonth) || 0, showBirthday: !!p.showBirthday,
-      acceptWishes: !!p.acceptWishes, photoAt: photoAt(uid), saved: !!prof[uid], birthdayToday: lmsIsBirthday_(p, today) },
+      acceptWishes: !!p.acceptWishes, photoAt: photoAt(uid), saved: !!prof[uid], birthdayToday: lmsIsBirthday_(p, today),
+      showTeacher: s.role === 'teacher' && p.showTeacher === true, position: p.position || '', expertise: p.expertise || '', bio: p.bio || '' },
+    teachers: lmsTeacherProfiles_(staff, prof),
     birthdays: Object.keys(prof).filter(id => id !== uid && people[id] && prof[id].showBirthday && lmsIsBirthday_(prof[id], today)).map(id => {
       const w = all[year + '_' + id + '_' + uid];
       return { id: id, name: people[id].name, nickname: nick(id), role: people[id].role, day: Number(prof[id].birthDay), month: Number(prof[id].birthMonth),
@@ -1075,6 +1085,8 @@ function lmsProfileSave_(s, body) {
   const show = body.showBirthday === true && !!d;
   const next = Object.assign({}, lmsRead_('profiles').map[uid] || {}, { id: uid, name: s.displayName, role: s.role, nickname: lmsCut_(body.nickname, 40),
     birthDay: d, birthMonth: m, showBirthday: show, acceptWishes: show && body.acceptWishes === true });
+  if (s.role === 'teacher' && body.showTeacher !== undefined) Object.assign(next, { showTeacher: body.showTeacher === true,
+    position: lmsCut_(body.position, 200), expertise: lmsCut_(body.expertise, 300), bio: lmsCut_(body.bio, 1000) });
   if (body.photo !== undefined && body.photo !== null) {
     const photo = String(body.photo);
     if (photo && (photo.length > LMS_PHOTO_MAX || !/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(photo))) throw new Error('รูปไม่ถูกต้องหรือมีขนาดใหญ่เกินไป');
@@ -1084,10 +1096,10 @@ function lmsProfileSave_(s, body) {
   lmsWriteMany_('profiles', { [uid]: next }, s.username);
   return { ok: true, social: lmsSocial_(s) };
 }
-/** รูป: ของตนเอง ผู้ที่เกิดวันนี้และเปิดให้แสดง และผู้ที่ส่งคำอวยพรมาให้ตนเท่านั้น · อ่านเฉพาะแถวที่ต้องใช้ */
+/** รูป: ของตนเอง อาจารย์ที่เลือกแสดงโปรไฟล์ ผู้ที่เกิดวันนี้และเปิดให้แสดง และผู้ที่ส่งคำอวยพรมาให้ตนเท่านั้น · อ่านเฉพาะแถวที่ต้องใช้ */
 function lmsPhotos_(s, body) {
   const soc = lmsSocial_(s), ok = {}, out = {};
-  [soc.me.id].concat(soc.birthdays.map(b => b.id), soc.wishes.map(w => w.fromId)).forEach(id => { ok[id] = true; });
+  [soc.me.id].concat(soc.teachers.map(t => t.id), soc.birthdays.map(b => b.id), soc.wishes.map(w => w.fromId)).forEach(id => { ok[id] = true; });
   const want = (Array.isArray(body.ids) ? body.ids : []).map(String).filter(id => ok[id]);
   const sh = lmsSheet_('profilePhotos'), last = sh.getLastRow();
   if (!want.length || last < 2) return { ok: true, photos: out };
