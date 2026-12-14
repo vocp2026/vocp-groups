@@ -35,6 +35,9 @@ const LMS_COLL = {
     sheetEditable: ['score', 'feedback'] },
   reviews: { sheet: 'LMS คะแนนอาจารย์', cols: ['studentId', 'subject', 'kind', 'score', 'maxScore', 'comment', 'by'],
     sheetEditable: ['score', 'maxScore', 'comment'] },
+  // ลงชื่อเข้าสอนของอาจารย์และอาจารย์พิเศษ (15/12/2569)
+  teachingLog: { sheet: 'LMS ลงชื่อเข้าสอน', cols: ['sessionId', 'date', 'sessionTitle', 'name', 'kind', 'org', 'topic', 'checkInTime', 'checkOutTime', 'note', 'recordedBy'],
+    sheetEditable: [] },
   // คลังเอกสารประกอบการสอน (เอกสาร 11/12/2569) — ไฟล์เก็บใน Google Drive โฟลเดอร์ "LMS เอกสารประกอบการสอน" · แท็บนี้เก็บรายการและลิงก์
   materials: { sheet: 'LMS เอกสารประกอบการสอน', cols: ['subject', 'session', 'title', 'kind', 'url', 'fileName', 'addedBy', 'addedAt'],
     sheetEditable: ['session', 'title', 'url'] },
@@ -252,6 +255,8 @@ function lmsHandle_(body) {
     case 'lmsCounselSave': return withLock_(() => lmsCounselSave_(user, body));
     case 'lmsCounselDelete': return withLock_(() => lmsCounselDelete_(user, body));
     case 'lmsCounselUpload': return lmsCounselUpload_(user, body);
+    case 'lmsTeachingSave': return withLock_(() => lmsTeachingSave_(user, body));
+    case 'lmsTeachingDelete': return withLock_(() => lmsTeachingDelete_(user, body));
     case 'lmsSetClassTimes': return withLock_(() => lmsSetClassTimes_(user, body));
     default: throw new Error('ไม่รู้จัก action: ' + body.action);
   }
@@ -259,7 +264,7 @@ function lmsHandle_(body) {
 
 /** ข้อมูลก่อนเข้าสู่ระบบ: ชื่อหลักสูตร + รายชื่อบัญชีอาจารย์/TA (ไม่มีรหัสผ่าน) สำหรับ dropdown */
 /** เวอร์ชันของ Lms.gs — หน้าเว็บใช้ตรวจว่าอัปเดต Apps Script แล้วหรือยัง */
-const LMS_VERSION = '2026-12-14';
+const LMS_VERSION = '2026-12-15';
 
 function lmsPublic_() {
   const staff = lmsValues_(lmsRead_('staff').map);
@@ -369,6 +374,7 @@ function lmsData_(s) {
       counselTopics: counsel.topics,
       counselConfig: counsel.config,
       counselProgress: counsel.progress,
+      teachingLog: lmsTeachingData_(s),
       courseInfo: settings.courseInfo,
       postAssessmentLocked: settings.postAssessmentLocked,
       practiceLinks: settings.practiceLinks,
@@ -772,6 +778,10 @@ function lmsSave_(s, changes, restore) {
             return put('counselTopics', key, lmsCounselTopicClean_(val, cur('counselTopics')[key] || LMS_COUNSEL_DEFAULT_TOPICS.find(t => t.id === key), key));
           }
 
+          case 'teachingLog': // หน้าเว็บใช้ lmsTeachingSave · ช่องทางนี้ใช้ตอน Admin กู้คืนข้อมูลสำรองเท่านั้น
+            if (!isAdmin || !restore) return skip(clientColl, key);
+            return put('teachingLog', key, isDel ? null : Object.assign({}, val, { id: key }));
+
           case 'materials': {
             if (LMS_MATERIAL_ROLES.indexOf(s.role) < 0 && !lmsIsSangha_(s)) return skip(clientColl, key);
             const old = cur('materials')[key];
@@ -1007,6 +1017,93 @@ function lmsSetClassTimes_(s, body) {
   });
   if (changed) lmsWriteMany_('attendance', writes, s.username + (sangha ? ' (สังฆมิตตา)' : ' (' + s.role + ')'));
   return { ok: true, changed: changed, kept: kept, denied: denied, records: sangha ? lmsSanghaData_([], records).attendance : records };
+}
+
+/* ═════════════════════════ ลงชื่อเข้าสอน และอาจารย์พิเศษรายคาบ (15/12/2569) ═════════════════════════
+ * key = <sessionId>_<รหัสบัญชีอาจารย์> หรือ <sessionId>_G<เวลา> (อาจารย์พิเศษ) — หนึ่งแถวต่อผู้สอนหนึ่งคนต่อคาบ
+ * อาจารย์: ลงเวลาได้เฉพาะของตนเอง และจัดการอาจารย์พิเศษได้ในคาบของรายวิชาที่ตนรับผิดชอบ · Admin: ทุกคาบทุกคน
+ */
+function lmsTeachingSession_(s, sesId) {
+  const ses = lmsRead_('sessions').map[sesId];
+  if (!ses) throw new Error('ไม่พบคาบเรียน');
+  if (!lmsCanSubject_(s, lmsSessionSubject_(ses))) throw new Error('คาบนี้ไม่ใช่รายวิชาที่ท่านรับผิดชอบ');
+  return ses;
+}
+function lmsTeachingSave_(s, body) {
+  if (['teacher', 'admin'].indexOf(s.role) < 0) throw new Error('เฉพาะอาจารย์ผู้สอนและผู้ดูแลระบบ');
+  const sesId = String(body.sessionId || ''), ses = lmsTeachingSession_(s, sesId), isAdmin = s.role === 'admin';
+  const guest = body.kind === 'guest', map = lmsRead_('teachingLog').map;
+  const today = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd'), date = String(ses.date || '');
+  let key = String(body.id || ''), old = key ? map[key] : null;
+  if (key && (!old || old.sessionId !== sesId || (old.kind === 'guest') !== guest)) throw new Error('ไม่พบบันทึกนี้ (อาจถูกลบไปแล้ว)');
+  const next = Object.assign({}, old || { sessionId: sesId, kind: guest ? 'guest' : 'main' });
+  if (guest) {
+    if (!key) key = sesId + '_G' + Date.now() + Math.floor(Math.random() * 1000);
+    next.name = lmsCut_(body.name, 200);
+    next.org = lmsCut_(body.org, 200);
+    if (!next.name) throw new Error('กรุณาใส่ชื่ออาจารย์พิเศษ');
+    if (Object.keys(map).some(k => k !== key && map[k].sessionId === sesId && map[k].kind === 'guest' && map[k].name === next.name)) throw new Error('มีชื่ออาจารย์พิเศษท่านนี้ในคาบนี้แล้ว');
+  } else {
+    const staffId = old ? old.staffId : isAdmin ? String(body.staffId || '') : s.userId;
+    if (!isAdmin && staffId !== s.userId) throw new Error('แก้ไขได้เฉพาะเวลาสอนของตนเอง');
+    const acc = lmsRead_('staff').map[staffId];
+    if (!old && (!acc || acc.role !== 'teacher')) throw new Error('กรุณาเลือกอาจารย์ผู้สอน');
+    key = sesId + '_' + staffId;
+    if (!old && map[key]) {
+      if (isAdmin) throw new Error('อาจารย์ท่านนี้มีบันทึกในคาบนี้แล้ว กรุณากดแก้ไขรายการเดิม');
+      old = map[key]; Object.assign(next, old);
+    }
+    next.staffId = staffId;
+    if (acc) next.name = acc.displayName;
+  }
+  const clock = v => {
+    const t = lmsArabic_(v).trim();
+    if (!t) return '';
+    const m = t.match(/^(\d{1,2})[:.](\d{2})$/);
+    if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw new Error('รูปแบบเวลาไม่ถูกต้อง');
+    return ('0' + m[1]).slice(-2) + ':' + m[2];
+  };
+  if (body.now === 'in' || body.now === 'out') {
+    // ปุ่มลงชื่อ: ใช้เวลาของเซิร์ฟเวอร์ เฉพาะวันสอน และไม่ทับเวลาที่ลงไว้แล้ว
+    if (date !== today) throw new Error('ลงชื่อด้วยปุ่มนี้ได้เฉพาะวันสอน');
+    const f = body.now === 'in' ? 'checkInTime' : 'checkOutTime';
+    if (body.now === 'out' && !next.checkInTime) throw new Error('กรุณาลงชื่อเข้าสอนก่อน');
+    if (!next[f]) next[f] = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'HH:mm');
+  } else {
+    ['checkInTime', 'checkOutTime'].forEach(f => {
+      if (body[f] === undefined || body[f] === null) return;
+      const v = clock(body[f]);
+      if (v === String(next[f] || '')) return;
+      if (v && date > today) throw new Error('ยังไม่ถึงวันสอน จึงบันทึกเวลาไม่ได้');
+      next[f] = v;
+      if (v && date < today) next.backdated = true;
+    });
+    if (next.checkOutTime && !next.checkInTime) throw new Error('กรุณาใส่เวลาเข้าสอนด้วย');
+    if (next.checkOutTime && next.checkOutTime <= next.checkInTime) throw new Error('เวลาออกต้องหลังเวลาเข้าสอน');
+    if (body.topic !== undefined) next.topic = lmsCut_(body.topic, 300);
+    if (body.note !== undefined) next.note = lmsCut_(body.note, 500);
+  }
+  Object.assign(next, { id: key, date: date, sessionTitle: String(ses.title || ''), recordedBy: s.displayName, recordedAt: new Date().toISOString() });
+  lmsWriteMany_('teachingLog', { [key]: next }, s.username + ' (' + s.role + ')');
+  return { ok: true, item: next };
+}
+function lmsTeachingDelete_(s, body) {
+  if (['teacher', 'admin'].indexOf(s.role) < 0) throw new Error('เฉพาะอาจารย์ผู้สอนและผู้ดูแลระบบ');
+  const id = String(body.id || ''), old = lmsRead_('teachingLog').map[id];
+  if (!old) return { ok: true, removed: id };
+  if (s.role !== 'admin') {
+    lmsTeachingSession_(s, old.sessionId);
+    if (old.kind !== 'guest' && old.staffId !== s.userId) throw new Error('ลบได้เฉพาะบันทึกของตนเองและอาจารย์พิเศษ');
+  }
+  lmsWriteMany_('teachingLog', { [id]: null }, s.username + ' (' + s.role + ')');
+  log_({ role: s.role, name: s.displayName }, 'LMS ลบบันทึกการเข้าสอน', id, old.name || '');
+  return { ok: true, removed: id };
+}
+/** อาจารย์เห็นเฉพาะคาบของรายวิชาตน · Admin เห็นทั้งหมด · นักศึกษาและ TA ไม่ได้รับข้อมูลนี้ */
+function lmsTeachingData_(s) {
+  if (['teacher', 'admin'].indexOf(s.role) < 0) return [];
+  const ses = s.role === 'admin' ? null : lmsRead_('sessions').map;
+  return lmsValues_(lmsRead_('teachingLog').map).filter(x => !ses || lmsCanSubject_(s, lmsSessionSubject_(ses[x.sessionId])));
 }
 
 /* ═════════════════════════ ฝึกให้การปรึกษา: ต้นไม้แห่งการรับฟัง (เอกสาร 14/12/2569) ═════════════════════════
@@ -1404,7 +1501,7 @@ function lmsClear_(s, adminPassword, fullReset) {
   const acc = lmsRead_('staff').map[s.userId];
   if (!acc || String(acc.password) !== String(adminPassword || '')) throw new Error('รหัสผ่านผู้ดูแลระบบ (Admin) ไม่ถูกต้อง');
   snapshotLms_();
-  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'courseReflections', 'submissions', 'reviews', 'counselProgress'].forEach(lmsClearSheet_);
+  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'courseReflections', 'submissions', 'reviews', 'counselProgress', 'teachingLog'].forEach(lmsClearSheet_);
   if (fullReset) {
     ['students', 'sessions', 'replays', 'settings', 'assignments', 'counselTopics'].forEach(lmsClearSheet_);
     lmsWriteMany_('settings', { courseInfo: LMS_DEFAULT_COURSE_INFO, postAssessmentLocked: { value: true } }, s.username);
@@ -1419,7 +1516,7 @@ function lmsClear_(s, adminPassword, fullReset) {
 function snapshotLms_() {
   const ss = ss_();
   const stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HHmm');
-  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'students', 'assignments', 'submissions', 'reviews', 'settings', 'counselTopics', 'counselProgress'].forEach(name => {
+  ['attendance', 'logs', 'selfAssessments', 'practiceByUser', 'students', 'assignments', 'submissions', 'reviews', 'settings', 'counselTopics', 'counselProgress', 'teachingLog'].forEach(name => {
     const sh = ss.getSheetByName(LMS_COLL[name].sheet);
     if (sh && sh.getLastRow() > 1) sh.copyTo(ss).setName(('สำรอง LMS ' + stamp + ' ' + name).slice(0, 99)).hideSheet();
   });
