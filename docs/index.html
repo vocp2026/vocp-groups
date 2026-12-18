@@ -116,6 +116,8 @@
     <link rel="stylesheet" href="login.css?v=20261215a">
     <link rel="stylesheet" href="theme.css?v=20261214e">
     <link rel="stylesheet" href="social.css?v=20261215d">
+    <link rel="stylesheet" href="auth.css?v=20261218b3">
+    <link rel="stylesheet" href="mindful.css?v=20261218b3c">
 </head>
 <body class="min-h-screen bg-cream-50 text-earth-800 antialiased selection:bg-sage-100 selection:text-sage-800">
 
@@ -140,9 +142,17 @@
 
     <!-- ต้นไม้แห่งการรับฟัง: ระบบฝึกให้การปรึกษา (เอกสาร 14/12/2569) -->
     <script src="counsel.js?v=20261214e"></script>
-    <script src="dash.js?v=20261215d"></script>
+    <script src="dash.js?v=20261217d"></script>
     <script src="social.js?v=20261215d"></script>
     <script src="teachlog.js?v=20261215b"></script>
+    <script src="auth.js?v=20261218b3"></script>
+    <script src="mindful.js?v=20261218b3c"></script>
+    <script src="zoom.js?v=20261218b3c"></script>
+    <script src="version.js?v=20261218b4"></script>
+    <script src="viewas.js?v=20261218a"></script>
+    <script src="admin18.js?v=20261218a"></script>
+    <script src="online.js?v=20261217a"></script>
+    <script src="practice4.js?v=20261217e"></script>
     <script>
         // =========================================================================
         // 1. ค่าคงที่และโครงสร้างข้อมูลตั้งต้น (ป.จว. รุ่นที่ 1 - ภาคเรียนที่ 1/2569)
@@ -270,7 +280,6 @@
             if (dirExpanded.has(sid)) dirExpanded.delete(sid); else dirExpanded.add(sid);
             renderApp();
         };
-        let passwordLookupQuery = '';
         let calendarMonthIndex = 0; // 0 = พ.ย. 2569, 1 = ธ.ค. 2569, 2 = ม.ค. 2570, 3 = ก.พ. 2570
         let selectedCalendarDate = '';
         let attendanceSessionReflection = {};
@@ -392,7 +401,7 @@
             setTimeout(() => {
                 toast.style.opacity = '0';
                 setTimeout(() => toast.remove(), 300);
-            }, 3000);
+            }, Math.min(9000, 3000 + String(message).length * 35)); // ข้อความยาวอยู่นานขึ้นให้อ่านทัน
         }
 
         function closeModal() {
@@ -416,9 +425,10 @@
         let syncAgain = false;
         let syncRetryTimer = null;
         let lastServerJson = '';
+        let lastDataVer = ''; // 18a: เลขรุ่นข้อมูลจากเซิร์ฟเวอร์ — รีเฟรชอัตโนมัติไม่ต้องโหลดใหม่ถ้าไม่มีอะไรเปลี่ยน
 
         // เวอร์ชัน Lms.gs ขั้นต่ำที่หน้าเว็บนี้ต้องการ (ตรงกับ LMS_VERSION ใน Apps Script)
-        const REQUIRED_SERVER_VERSION = '2026-12-14';
+        const REQUIRED_SERVER_VERSION = '2026-12-18b4';
         let serverVersion = null; // null = ยังไม่รู้, '' = เวอร์ชันเก่าที่ไม่ส่งเลขเวอร์ชัน
         function serverOutdated() { return serverVersion !== null && serverVersion < REQUIRED_SERVER_VERSION; }
         const OUTDATED_MSG = 'Apps Script ยังเป็นเวอร์ชันเก่า — การบ้าน คะแนน และสถานะตรวจแล้วจะไม่ถูกบันทึกลง Google Sheet ผู้ดูแลระบบต้องวางไฟล์ Lms.gs ใหม่ แล้วกด จัดการการทำให้ใช้งานได้ → ✏️ → เวอร์ชันใหม่';
@@ -428,15 +438,30 @@
             const body = Object.assign({}, params, { action });
             if (serverToken && action !== 'lmsLogin' && action !== 'lmsPublic') body.token = serverToken;
             let res, d;
+            // 18b: คิวบันทึกเต็ม/เซิร์ฟเวอร์รับไม่ทันตอนเข้าพร้อมกันหลายคน → ลองใหม่เองแบบสุ่มเวลา (เฉพาะงานที่ทำซ้ำได้ปลอดภัย)
+            const attempt = params.__try || 0; delete body.__try;
+            const again = why => {
+                if (attempt >= 5) return null;
+                if (why === 'busy' ? /Upload/.test(action) : !['lmsPublic', 'lmsLogin', 'lmsLoad', 'lmsSave', 'lmsSetClassTimes', 'lmsOnlineCount'].includes(action)) return null;
+                if (why !== 'busy' && attempt >= 3) return null;
+                return new Promise(r => setTimeout(r, 800 + Math.random() * 2500 * (attempt + 1))).then(() => {
+                    if ((body.token || '') !== (action === 'lmsLogin' || action === 'lmsPublic' ? '' : serverToken)) throw new Error('บัญชีถูกเปลี่ยนระหว่างรอ');
+                    return lmsCall(action, Object.assign({}, params, { __try: attempt + 1 }));
+                });
+            };
             try {
                 // text/plain เพื่อเลี่ยง CORS preflight ที่ Apps Script ไม่รองรับ
                 res = await fetch(SERVER_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
             } catch (e) {
                 throw new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต');
             }
-            try { d = await res.json(); } catch (e) { throw new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง'); }
+            try { d = await res.json(); } catch (e) {
+                const r = again('bad'); if (r) return r;
+                throw new Error('เซิร์ฟเวอร์มีผู้ใช้งานพร้อมกันจำนวนมาก กรุณารอสักครู่แล้วลองใหม่');
+            }
             if (d.ok && ['lmsPublic', 'lmsLogin', 'lmsLoad'].includes(action)) serverVersion = String(d.version || '');
             if (!d.ok) {
+                if (/^ระบบกำลังบันทึกข้อมูลอื่น/.test(d.error || '')) { const r = again('busy'); if (r) return r; }
                 const err = new Error(d.error || 'เกิดข้อผิดพลาด');
                 err.auth = !!d.auth;
                 throw err;
@@ -462,7 +487,8 @@
                 courseInfo: JSON.stringify(data.courseInfo || {}),
                 postAssessmentLocked: JSON.stringify({ value: !!data.postAssessmentLocked }),
                 counselConfig: JSON.stringify(data.counselConfig || null),
-                practiceLinks: JSON.stringify(data.practiceLinks || { forms: [], manual: { title: '', url: '' }, program28: { title: '', url: '' } })
+                practiceLinks: JSON.stringify(data.practiceLinks || { forms: [], manual: { title: '', url: '' }, program28: { title: '', url: '' } }),
+                practiceRules: JSON.stringify(data.practiceRules || { countDaily: true, reviewSubjects: ['จว 002'] })
             };
             return out;
         }
@@ -480,6 +506,7 @@
 
         function applyServerData(resp) {
             const data = (resp && resp.data) || {};
+            lastDataVer = (resp && resp.dataVer) || '';
             lastServerJson = JSON.stringify(data);
             sfSet(data.social); delete data.social;
             data.students = (data.students || []).map(s => enrichStudentProfile(s));
@@ -557,7 +584,7 @@
                     setSyncBadge('error');
                     showToast('บันทึกลง Google Sheet ไม่สำเร็จ: ' + e.message, 'error');
                     clearTimeout(syncRetryTimer);
-                    syncRetryTimer = setTimeout(() => saveAppData(appData), 8000);
+                    syncRetryTimer = setTimeout(() => saveAppData(appData), 5000 + Math.random() * 6000);
                 }
             } finally {
                 syncInFlight = false;
@@ -576,14 +603,18 @@
                 if (bd && !bd.classList.contains('hidden')) return;
             }
             if (syncDiff(syncSnapshot, syncCollections(appData))) return;
+            const tk = serverToken;
             try {
-                const d = await lmsCall('lmsLoad');
+                // 18a: ส่งเลขรุ่นข้อมูลเสมอ — ถ้าไม่มีอะไรเปลี่ยน เซิร์ฟเวอร์ตอบสั้น ๆ ไม่ต้องประกอบข้อมูลทั้งหมด
+                const d = await lmsCall('lmsLoad', lastDataVer ? { ifVer: lastDataVer } : {});
+                // 18a: สลับบัญชี/มุมมอง หรือมีการแก้ไขระหว่างรอ → ไม่ใช้คำตอบนี้ (กันข้อมูลข้ามบัญชีและกันทับงานที่พิมพ์)
+                if (serverToken !== tk || d.notModified || syncInFlight || syncDiff(syncSnapshot, syncCollections(appData))) return;
                 if (JSON.stringify(d.data) !== lastServerJson) {
                     applyServerData(d);
                     renderApp();
                 }
             } catch (e) {
-                if (e.auth) handleAuthExpired(e.message);
+                if (e.auth && serverToken === tk) handleAuthExpired(e.message);
             }
         }
         setInterval(() => refreshFromServer(false), 90000);
@@ -604,7 +635,7 @@
         }
 
         function handleAuthExpired(msg) {
-            sfReset();
+            sfReset(); vaResetAdminState();
             currentSession = null;
             saveSession(null);
             showToast(msg || 'หมดเวลาการใช้งาน กรุณาเข้าสู่ระบบใหม่', 'error');
@@ -614,9 +645,11 @@
         async function bootApp() {
             appData = getDefaultAppData();
             renderApp();
+            if (vaHandleResetLink()) { await loadPublicInfo(); renderApp(); return; } // เปิดจากลิงก์ตั้งรหัสผ่านใหม่ในอีเมล
             if (serverToken) {
                 try {
                     const d = await lmsCall('lmsLoad');
+                    if (d.mustChangePin) { await loadPublicInfo(); renderApp(); vaStartFirstLogin(d); return; } // ยังไม่ได้ตั้งรหัสผ่านส่วนตัว
                     currentSession = d.session;
                     saveSession(currentSession);
                     applyServerData(d);
@@ -964,56 +997,8 @@
             else { el.textContent = 'ชื่ออาจารย์จะแสดงอัตโนมัติ'; el.className = base + 'border-cream-200 bg-cream-100/60 text-gray-500'; }
         };
 
-        // ลืมรหัสผ่าน: ส่งรหัสชั่วคราวไปที่อีเมลที่ลงทะเบียนไว้
-        window.openForgotPasswordModal = function() {
-            const backdrop = document.getElementById('modal-backdrop');
-            const titleEl = document.getElementById('modal-title');
-            const bodyEl = document.getElementById('modal-body');
-            if (!backdrop || !titleEl || !bodyEl) return;
-            const roleLabel = { student: 'นักศึกษา', teacher: 'อาจารย์ผู้สอน', ta: 'ผู้ช่วยสอน (TA)', admin: 'ผู้ดูแลระบบ' }[loginRoleTab] || 'นักศึกษา';
-            const codeLabel = { student: 'รหัสนักศึกษา เช่น 01-043', teacher: 'รหัสตอน เช่น 003-01', ta: 'ชื่อผู้ใช้ TA', admin: 'ชื่อผู้ใช้ admin' }[loginRoleTab] || '';
-            const pre = loginRoleTab === 'ta' ? (document.getElementById('login-staff-select')?.value || '') : (document.getElementById('login-code')?.value || '');
-            titleEl.textContent = 'ลืมรหัสผ่าน';
-            bodyEl.innerHTML = `
-                <form onsubmit="handleForgotPassword(event)" class="space-y-4 text-xs">
-                    <div class="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-sage-900">
-                        กรอกรหัสผู้ใช้ (${escapeHTML(roleLabel)}) และอีเมลที่ลงทะเบียนไว้ ระบบจะส่ง<b>รหัสผ่านชั่วคราว</b>ไปที่อีเมลนั้น แล้วให้ตั้งรหัสผ่านใหม่เมื่อเข้าสู่ระบบ
-                    </div>
-                    <div>
-                        <label class="block font-bold text-earth-800 mb-1">รหัสผู้ใช้</label>
-                        <input id="fp-code" type="text" required value="${escapeHTML(pre)}" placeholder="${escapeHTML(codeLabel)}" class="w-full px-4 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
-                    </div>
-                    <div>
-                        <label class="block font-bold text-earth-800 mb-1">อีเมลที่ลงทะเบียนไว้</label>
-                        <input id="fp-email" type="email" required placeholder="name@example.com" autocomplete="email" class="w-full px-4 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
-                    </div>
-                    <p class="text-gray-500">ถ้ายังไม่เคยลงทะเบียนอีเมลในระบบ กรุณาติดต่อผู้ดูแลระบบเพื่อรีเซ็ตรหัสผ่าน</p>
-                    <div class="flex items-center justify-end gap-2 pt-1">
-                        <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 font-semibold text-earth-800">ยกเลิก</button>
-                        <button type="submit" class="px-5 py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">ส่งรหัสผ่านชั่วคราว</button>
-                    </div>
-                </form>`;
-            backdrop.classList.remove('hidden');
-            backdrop.classList.add('flex');
-        };
-        window.handleForgotPassword = async function(event) {
-            event.preventDefault();
-            const code = (document.getElementById('fp-code')?.value || '').trim();
-            const email = (document.getElementById('fp-email')?.value || '').trim();
-            if (!code || !email) return showToast('กรุณากรอกรหัสผู้ใช้และอีเมล', 'error');
-            const btn = event.target.querySelector('button[type="submit"]');
-            if (btn) { btn.disabled = true; btn.textContent = 'กำลังส่ง…'; }
-            try {
-                const d = await lmsCall('lmsForgotPassword', { role: loginRoleTab, code, email });
-                closeModal();
-                showToast(d.message || 'ส่งรหัสผ่านชั่วคราวแล้ว', 'info');
-            } catch (e) {
-                showToast(e.message, 'error');
-                if (btn) { btn.disabled = false; btn.textContent = 'ส่งรหัสผ่านชั่วคราว'; }
-            }
-        };
-
-        // อีเมลของฉัน (ใช้รับรหัสชั่วคราวเมื่อลืมรหัสผ่าน)
+        // ลืมรหัสผ่าน / ตั้งรหัสผ่านครั้งแรก / เปลี่ยนรหัสผ่าน / จัดการบัญชี: ดู auth.js
+        // อีเมลของฉัน (ใช้รับลิงก์ตั้งรหัสผ่านใหม่เมื่อลืมรหัสผ่าน)
         window.saveMyEmail = async function() {
             const email = (document.getElementById('cp-email')?.value || '').trim();
             try {
@@ -1043,6 +1028,12 @@
             if (btn) { btn.disabled = true; btn.textContent = 'กำลังตรวจสอบ…'; }
             try {
                 const d = await lmsCall('lmsLogin', { role: loginRoleTab, code, pin: pinVal });
+                if (d.mustChangePin) { // เข้าสู่ระบบครั้งแรก/รหัสชั่วคราว: ตั้งรหัสผ่านส่วนตัวก่อนเข้า Dashboard
+                    if (btn) { btn.disabled = false; btn.textContent = 'เข้าสู่ระบบ'; }
+                    const pinEl = document.getElementById('login-pin'); if (pinEl) pinEl.value = '';
+                    vaStartFirstLogin(d);
+                    return;
+                }
                 serverToken = d.token;
                 currentSession = d.session;
                 saveSession(currentSession);
@@ -1050,12 +1041,7 @@
                 currentTab = currentSession.role === 'teacher' ? 'teaching' : 'overview';
                 showToast(`ยินดีต้อนรับ ${currentSession.displayName}`);
                 renderApp();
-                if (d.mustChangePin) {
-                    setTimeout(() => {
-                        openChangePasswordModal();
-                        showToast('กรุณาตั้งรหัสผ่านใหม่ (ไม่ใช่รหัสเริ่มต้นหรือรหัสชั่วคราว) เพื่อความปลอดภัยของบัญชี', 'info');
-                    }, 300);
-                } else if (!appData.myEmail) {
+                if (!appData.myEmail) {
                     setTimeout(() => showToast('แนะนำ: ลงทะเบียนอีเมลไว้กู้รหัสผ่าน ได้ที่ปุ่ม "เปลี่ยนรหัสผ่าน" มุมขวาบน', 'info'), 1200);
                 }
             } catch (e) {
@@ -1065,84 +1051,11 @@
         };
 
 
-        window.openChangePasswordModal = function() {
-            if (!currentSession) return;
-            const backdrop = document.getElementById('modal-backdrop');
-            const titleEl = document.getElementById('modal-title');
-            const bodyEl = document.getElementById('modal-body');
-            if (!backdrop || !titleEl || !bodyEl) return;
-
-            titleEl.textContent = 'เปลี่ยนรหัสผ่านของฉัน';
-            bodyEl.innerHTML = `
-                <form onsubmit="handleSelfChangePassword(event)" class="space-y-4">
-                    <div class="p-3.5 rounded-xl bg-sage-50 border border-sage-200 text-sage-900">
-                        <div><b>ผู้ใช้งานปัจจุบัน:</b> ${escapeHTML(currentSession.displayName)}</div>
-                        <div class="text-xs text-gray-600">${escapeHTML(currentSession.subtitle)}</div>
-                    </div>
-                    <div>
-                        <label class="block font-bold text-earth-800 mb-1">รหัสผ่านเดิม</label>
-                        <input id="cp-old-pass" type="password" required placeholder="กรอกรหัสผ่านปัจจุบัน" class="w-full px-4 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
-                    </div>
-                    <div>
-                        <label class="block font-bold text-earth-800 mb-1">รหัสผ่านใหม่</label>
-                        <input id="cp-new-pass" type="password" required minlength="4" placeholder="ตั้งรหัสผ่านใหม่อย่างน้อย 4 ตัวอักษร" class="w-full px-4 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
-                    </div>
-                    <div>
-                        <label class="block font-bold text-earth-800 mb-1">ยืนยันรหัสผ่านใหม่</label>
-                        <input id="cp-confirm-pass" type="password" required minlength="4" placeholder="กรอกรหัสผ่านใหม่อีกครั้ง" class="w-full px-4 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
-                    </div>
-                    <div class="flex items-center justify-end gap-2 pt-2">
-                        <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 font-semibold text-earth-800">ยกเลิก</button>
-                        <button type="submit" class="px-5 py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">บันทึกรหัสผ่านใหม่</button>
-                    </div>
-                </form>
-                <div class="mt-5 pt-4 border-t border-cream-200 space-y-2">
-                    <label class="block font-bold text-earth-800">อีเมลสำหรับกู้รหัสผ่าน</label>
-                    <p class="text-xs text-gray-500">ถ้าลืมรหัสผ่าน กด "ลืมรหัสผ่าน?" ที่หน้าเข้าสู่ระบบ ระบบจะส่งรหัสชั่วคราวไปที่อีเมลนี้</p>
-                    <div class="flex gap-2">
-                        <input id="cp-email" type="email" value="${escapeHTML(appData.myEmail || '')}" placeholder="name@example.com" autocomplete="email" class="flex-1 min-w-0 px-4 py-2.5 rounded-xl border border-cream-200 bg-cream-50/40">
-                        <button type="button" onclick="saveMyEmail()" class="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold shrink-0">บันทึกอีเมล</button>
-                    </div>
-                </div>
-            `;
-            backdrop.classList.remove('hidden');
-            backdrop.classList.add('flex');
-        };
-
-        window.handleSelfChangePassword = function(event) {
-            event.preventDefault();
-            if (!currentSession) return;
-            ensureStaffAccounts(appData);
-            const oldPass = (document.getElementById('cp-old-pass')?.value || '').trim();
-            const newPass = (document.getElementById('cp-new-pass')?.value || '').trim();
-            const confirmPass = (document.getElementById('cp-confirm-pass')?.value || '').trim();
-
-            if (newPass.length < 4) {
-                showToast('รหัสผ่านใหม่ควรมีความยาวอย่างน้อย 4 ตัวอักษร', 'error');
-                return;
-            }
-            if (newPass !== confirmPass) {
-                showToast('รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน', 'error');
-                return;
-            }
-
-            // ตรวจรหัสเดิมและบันทึกรหัสใหม่ที่เซิร์ฟเวอร์
-            lmsCall('lmsChangePassword', { oldPassword: oldPass, newPassword: newPass })
-                .then(d => {
-                    applyServerData(d);
-                    closeModal();
-                    showToast('เปลี่ยนรหัสผ่านเรียบร้อยแล้ว');
-                    renderApp();
-                })
-                .catch(e => showToast(e.message, 'error'));
-        };
-
         window.addStaffAccountEntry = function(event, staffType) {
             event.preventDefault();
             ensureStaffAccounts(appData);
             const nameVal = (document.getElementById(`new-${staffType}-name`)?.value || '').trim();
             const userVal = (document.getElementById(`new-${staffType}-user`)?.value || '').trim();
-            const passVal = (document.getElementById(`new-${staffType}-pass`)?.value || '').trim() || (staffType === 'teacher' ? '' : Math.random().toString(36).slice(2, 8));
             if (!nameVal || !userVal) {
                 showToast('กรุณากรอกชื่อ-ตำแหน่ง และชื่อผู้ใช้ให้ครบถ้วน', 'error');
                 return;
@@ -1155,34 +1068,12 @@
             list.push({
                 id: `${staffType.toUpperCase()}-${Date.now()}`,
                 username: userVal,
-                password: passVal,
                 displayName: nameVal
             });
             saveAppData(appData);
-            showToast(`เพิ่มบัญชี${staffType === 'teacher' ? 'อาจารย์ผู้สอน' : 'ผู้ช่วยสอน (TA)'} เรียบร้อยแล้ว`);
+            showToast(`เพิ่มบัญชี${staffType === 'teacher' ? 'อาจารย์ผู้สอน' : 'ผู้ช่วยสอน (TA)'} แล้ว — ออกรหัสชั่วคราวหรือส่งลิงก์ตั้งรหัสผ่านได้ในตาราง`);
             renderApp();
-        };
-
-        window.resetStaffOrStudentPassword = function(accountType, targetId, newPass) {
-            ensureStaffAccounts(appData);
-            const cleanPass = String(newPass || '').trim();
-            if (!cleanPass) {
-                showToast('กรุณาระบุรหัสผ่านใหม่', 'error');
-                return;
-            }
-            if (accountType === 'teacher') {
-                const item = appData.teacherAccounts.find(x => x.id === targetId);
-                if (item) item.password = cleanPass;
-            } else if (accountType === 'ta') {
-                const item = appData.taAccounts.find(x => x.id === targetId);
-                if (item) item.password = cleanPass;
-            } else if (accountType === 'student') {
-                const st = appData.students.find(x => x.id === targetId);
-                if (st) st.pin = cleanPass;
-            }
-            saveAppData(appData);
-            showToast('อัปเดตรหัสผ่านเรียบร้อยแล้ว');
-            renderApp();
+            setTimeout(() => vaLoadAccounts(true), 2500); // รอซิงก์ลง Sheet แล้วโหลดตารางบัญชีใหม่
         };
 
         // Admin ตั้งอีเมลกู้รหัสผ่านให้อาจารย์ / TA / นักศึกษา
@@ -1200,7 +1091,7 @@
         };
 
         window.handleLogout = function() {
-            csReset(); sfReset();
+            csReset(); sfReset(); vaResetAdminState();
             profileMenuOpen = vpSideOpen = vpBellOpen = false; vpWeek = null; teachSubTab = 'home';
             if (serverToken) lmsCall('lmsLogout').catch(() => {});
             currentSession = null;
@@ -1218,23 +1109,43 @@
             showToast(date > today ? 'ยังไม่ถึงวันเรียนของคาบนี้' : `เลยวันเรียนแล้ว กรุณาแจ้งอาจารย์ TA สังฆมิตตา หรือ Admin ให้ยืนยันเวลา${word}เรียน`, 'error');
             return false;
         }
+        // 18b: แจ้ง "เรียบร้อย" เมื่อลง Google Sheet จริงแล้วเท่านั้น
+        function confirmAfterSave(key, field, msg, after) {
+            showToast('กำลังบันทึกเวลา… กรุณาอย่าเพิ่งปิดหน้านี้', 'info');
+            const t0 = Date.now();
+            const timer = setInterval(() => {
+                const snap = syncSnapshot && syncSnapshot.attendance && syncSnapshot.attendance[key];
+                const now = (appData.attendance || {})[key] || {};
+                if (snap && now[field] && JSON.parse(snap)[field] === now[field]) { clearInterval(timer); showToast(msg); if (after) after(JSON.parse(snap)[field]); }
+                else if (Date.now() - t0 > 180000 || !currentSession) clearInterval(timer);
+            }, 400);
+        }
+        window.addEventListener('beforeunload', e => {
+            if (currentSession && !currentSession.viewAs && syncSnapshot && (syncInFlight || syncDiff(syncSnapshot, syncCollections(appData)))) { e.preventDefault(); e.returnValue = ''; }
+        });
         window.studentCheckIn = function(sesId) {
             if (!currentSession || !selfCheckAllowed(sesId, 'เข้า')) return;
             const key = `${currentSession.userId}_${sesId}`;
+            const had = (appData.attendance[key] || {}).checkInTime;
+            if (had) return showToast(`เช็กชื่อเข้าเรียนแล้วเวลา ${had} — ถ้าเลิกเรียนแล้วให้กด "เช็กชื่อออกเรียน"`, 'info');
             const nowStr = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.';
             appData.attendance[key] = { ...(appData.attendance[key] || {}), checkInTime: nowStr };
             saveAppData(appData);
-            showToast(`บันทึกเวลาเข้าเรียน (${nowStr}) เรียบร้อยแล้ว`);
+            // 18b3: เปิด Check-in ใจ หลังเวลาลงเซิร์ฟเวอร์แล้วเท่านั้น (แสดงเวลาที่บันทึกจริง · ข้ามได้)
+            confirmAfterSave(key, 'checkInTime', `บันทึกเวลาเข้าเรียน (${nowStr}) เรียบร้อยแล้ว`, t => { if (typeof mfOpen === 'function' && !mfAnswered(sesId, 'in')) mfOpen(sesId, 'in', t); });
             renderApp();
         };
 
         window.studentCheckOut = function(sesId) {
             if (!currentSession || !selfCheckAllowed(sesId, 'ออก')) return;
             const key = `${currentSession.userId}_${sesId}`;
+            // 18b2: เช็กออกแล้วกดซ้ำไม่ทับเวลาเดิม
+            const hadOut = (appData.attendance[key] || {}).checkOutTime;
+            if (hadOut) return showToast(`เช็กชื่อออกเรียนแล้วเวลา ${hadOut} — หากต้องแก้ไข กรุณาแจ้งอาจารย์ TA หรือสังฆมิตตา`, 'info');
             const nowStr = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.';
             appData.attendance[key] = { ...(appData.attendance[key] || {}), checkOutTime: nowStr };
             saveAppData(appData);
-            showToast(`บันทึกเวลาออกเรียน (${nowStr}) เรียบร้อยแล้ว`);
+            confirmAfterSave(key, 'checkOutTime', `บันทึกเวลาออกเรียน (${nowStr}) เรียบร้อยแล้ว`, t => { if (typeof mfOpen === 'function' && !mfAnswered(sesId, 'out')) mfOpen(sesId, 'out', t); });
             renderApp();
         };
 
@@ -1308,8 +1219,9 @@
 
         window.saveSelfAssessmentEntry = function(event, phase) {
             event.preventDefault();
-            if (!currentSession) return;
-            const targetId = currentSession.role === 'student' ? currentSession.userId : (appData.students[0]?.id || '');
+            // แบบประเมินตนเองบันทึกได้เฉพาะนักศึกษาเจ้าของ (17.12.69 — เดิมบุคลากรกดบันทึกแล้วไปทับข้อมูลนักศึกษาคนแรก)
+            if (!currentSession || currentSession.role !== 'student' || currentSession.viewAs) return;
+            const targetId = currentSession.userId;
             if (!targetId) return;
             const q1 = Number(document.getElementById(`assess-${phase}-q1`)?.value || 3);
             const q2 = Number(document.getElementById(`assess-${phase}-q2`)?.value || 3);
@@ -1563,111 +1475,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             renderApp();
         };
 
-        function renderPasswordManagementSection(role) {
-            if (role !== 'admin') return '';
-            ensureStaffAccounts(appData);
-            const q = passwordLookupQuery.trim().toLowerCase();
-            const filteredStudents = (appData.students || []).filter(st =>
-                !q ||
-                String(st.code).toLowerCase().includes(q) ||
-                String(st.name).toLowerCase().includes(q) ||
-                String(st.nickname || '').toLowerCase().includes(q)
-            ).slice(0, 12);
-
-            return `
-            <div class="mt-5 bg-white p-6 rounded-2xl border-2 border-sage-200 space-y-6 text-xs">
-                <div class="p-4 rounded-xl vp-hero">
-                    <div class="font-bold text-base">จัดการบัญชีอาจารย์ผู้สอน ผู้ช่วยสอน (TA) และรหัสผ่านผู้ใช้งาน</div>
-                    <div class="text-sage-100 mt-0.5">รองรับอาจารย์หลายท่านและ TA หลายท่าน สามารถเพิ่มบัญชีและรีเซ็ตรหัสผ่านได้ทันที</div>
-                </div>
-
-                <!-- จัดการบัญชีอาจารย์ผู้สอน -->
-                <div class="space-y-3">
-                    <div class="font-bold text-sm text-earth-800">1. รายชื่อบัญชีคณาจารย์ผู้สอน (${appData.teacherAccounts.length} ท่าน)</div>
-                    <form onsubmit="addStaffAccountEntry(event, 'teacher')" class="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-xl bg-sage-50/80 border border-sage-200">
-                        <input id="new-teacher-name" type="text" placeholder="ชื่อ-ตำแหน่งอาจารย์ เช่น ผศ.ดร.สมโภช..." required class="sm:col-span-5 px-3 py-2 rounded-xl border border-cream-200 bg-white">
-                        <input id="new-teacher-user" type="text" placeholder="รหัสตอน เช่น 001-01, 004-02" required class="sm:col-span-3 px-3 py-2 rounded-xl border border-cream-200 bg-white">
-                        <input id="new-teacher-pass" type="text" placeholder="รหัสผ่าน (เว้นว่าง = ค่าเริ่มต้น)" class="sm:col-span-2 px-3 py-2 rounded-xl border border-cream-200 bg-white">
-                        <button type="submit" class="sm:col-span-2 px-3 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">+ เพิ่มอาจารย์</button>
-                    </form>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        ${appData.teacherAccounts.map(t => `
-                            <div class="p-3 rounded-xl bg-cream-50 border border-cream-200 flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                    <div class="font-bold text-earth-800">${escapeHTML(t.displayName)}</div>
-                                    <div class="text-gray-600">รหัสตอน: <code>${escapeHTML(t.username)}</code> • Pass: <code>${escapeHTML(t.password)}</code></div>
-                                </div>
-                                <div class="flex items-center gap-1.5">
-                                    <input id="reset-tch-${escapeHTML(t.id)}" type="text" placeholder="รหัสใหม่" class="w-28 px-2.5 py-1.5 rounded-lg border border-cream-200 bg-white">
-                                    <button type="button" onclick="resetStaffOrStudentPassword('teacher', '${escapeHTML(t.id)}', document.getElementById('reset-tch-${escapeHTML(t.id)}').value)" class="px-3 py-1.5 rounded-lg bg-earth-800 text-white font-semibold">เปลี่ยนรหัส</button>
-                                </div>
-                                <div class="w-full flex items-center gap-1.5">
-                                    <input id="email-teacher-${escapeHTML(t.id)}" type="email" value="${escapeHTML(t.email || '')}" placeholder="อีเมลกู้รหัสผ่าน (ไม่บังคับ)" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-cream-200 bg-white">
-                                    <button type="button" onclick="adminSetAccountEmail('teacher', '${escapeHTML(t.id)}', document.getElementById('email-teacher-${escapeHTML(t.id)}').value)" class="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-semibold shrink-0">บันทึกอีเมล</button>
-                                </div>
-                            </div>
-                        `).join('')}
-                    </div>
-                </div>
-
-                <!-- จัดการบัญชีผู้ช่วยสอน (TA) -->
-                <div class="space-y-3 pt-2 border-t border-cream-200">
-                    <div class="font-bold text-sm text-earth-800">2. รายชื่อบัญชีผู้ช่วยสอน / ผู้ประสานงาน TA (${appData.taAccounts.length} ท่าน)</div>
-                    <form onsubmit="addStaffAccountEntry(event, 'ta')" class="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3 rounded-xl bg-teal-50/70 border border-teal-200">
-                        <input id="new-ta-name" type="text" placeholder="ชื่อผู้ช่วยสอน (TA)..." required class="sm:col-span-5 px-3 py-2 rounded-xl border border-cream-200 bg-white">
-                        <input id="new-ta-user" type="text" placeholder="ชื่อผู้ใช้ (Username)" required class="sm:col-span-3 px-3 py-2 rounded-xl border border-cream-200 bg-white">
-                        <input id="new-ta-pass" type="text" placeholder="รหัสผ่าน (เว้นว่าง = สุ่มให้)" class="sm:col-span-2 px-3 py-2 rounded-xl border border-cream-200 bg-white">
-                        <button type="submit" class="sm:col-span-2 px-3 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">+ เพิ่ม TA</button>
-                    </form>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        ${appData.taAccounts.map(ta => `
-                            <div class="p-3 rounded-xl bg-cream-50 border border-cream-200 flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                    <div class="font-bold text-earth-800">${escapeHTML(ta.displayName)}</div>
-                                    <div class="text-gray-600">User: <code>${escapeHTML(ta.username)}</code> • Pass: <code>${escapeHTML(ta.password)}</code></div>
-                                </div>
-                                <div class="flex items-center gap-1.5">
-                                    <input id="reset-ta-${escapeHTML(ta.id)}" type="text" placeholder="รหัสใหม่" class="w-28 px-2.5 py-1.5 rounded-lg border border-cream-200 bg-white">
-                                    <button type="button" onclick="resetStaffOrStudentPassword('ta', '${escapeHTML(ta.id)}', document.getElementById('reset-ta-${escapeHTML(ta.id)}').value)" class="px-3 py-1.5 rounded-lg bg-earth-800 text-white font-semibold">เปลี่ยนรหัส</button>
-                                </div>
-                                <div class="w-full flex items-center gap-1.5">
-                                    <input id="email-ta-${escapeHTML(ta.id)}" type="email" value="${escapeHTML(ta.email || '')}" placeholder="อีเมลกู้รหัสผ่าน (ไม่บังคับ)" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-cream-200 bg-white">
-                                    <button type="button" onclick="adminSetAccountEmail('ta', '${escapeHTML(ta.id)}', document.getElementById('email-ta-${escapeHTML(ta.id)}').value)" class="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-semibold shrink-0">บันทึกอีเมล</button>
-                                </div>
-                            </div>
-                        `).join('')}
-                    </div>
-                </div>
-
-                <!-- ค้นหาและรีเซ็ตรหัสผ่านนักศึกษา -->
-                <div class="space-y-3 pt-2 border-t border-cream-200">
-                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div class="font-bold text-sm text-earth-800">3. ตรวจสอบ/รีเซ็ตรหัสผ่านนักศึกษา (ค่าเริ่มต้น 1234)</div>
-                        <input id="pw-lookup-search" type="text" value="${escapeHTML(passwordLookupQuery)}" oninput="passwordLookupQuery = this.value; renderApp();" placeholder="พิมพ์รหัสหรือชื่อนักศึกษาเพื่อค้นหา..." class="px-3.5 py-2 rounded-xl border border-cream-200 w-full sm:w-72">
-                    </div>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                        ${filteredStudents.map(st => `
-                            <div class="p-3 rounded-xl bg-sage-50/60 border border-sage-200 flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                    <div class="font-bold text-earth-800">${escapeHTML(st.code)} • ${escapeHTML(st.name)}</div>
-                                    <div class="text-gray-600">รหัสผ่านปัจจุบัน: <code>${escapeHTML(st.pin || '1234')}</code></div>
-                                </div>
-                                <div class="flex items-center gap-1.5">
-                                    <input id="reset-stu-${escapeHTML(st.id)}" type="text" placeholder="รหัสใหม่" class="w-24 px-2.5 py-1.5 rounded-lg border border-cream-200 bg-white">
-                                    <button type="button" onclick="resetStaffOrStudentPassword('student', '${escapeHTML(st.id)}', document.getElementById('reset-stu-${escapeHTML(st.id)}').value)" class="px-3 py-1.5 rounded-lg bg-sage-700 text-white font-semibold">รีเซ็ต</button>
-                                </div>
-                                <div class="w-full flex items-center gap-1.5">
-                                    <input id="email-student-${escapeHTML(st.id)}" type="email" value="${escapeHTML(st.email || '')}" placeholder="อีเมลกู้รหัสผ่าน (ไม่บังคับ)" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-cream-200 bg-white">
-                                    <button type="button" onclick="adminSetAccountEmail('student', '${escapeHTML(st.id)}', document.getElementById('email-student-${escapeHTML(st.id)}').value)" class="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-semibold shrink-0">บันทึกอีเมล</button>
-                                </div>
-                            </div>
-                        `).join('')}
-                    </div>
-                </div>
-            </div>
-            `;
-        }
-
+        // renderPasswordManagementSection: ตารางจัดการบัญชีผู้ใช้ อยู่ใน auth.js (Admin ไม่เห็นรหัสผ่านของใคร)
         window.updatePracticeNotebookField = function(idx, field, val) {
             if (!practiceNotebookRows[idx]) return;
             practiceNotebookRows[idx][field] = val;
@@ -2219,7 +2027,10 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                             <span class="text-gray-600">• ${escapeHTML(entry.place || '-')}</span>
                                         </div>
                                         <div class="font-bold text-sage-900">${escapeHTML(entry.activity)}</div>
-                                        ${entry.reflection ? `<div class="text-gray-700">สภาวธรรม: ${escapeHTML(entry.reflection)}</div>` : ''}
+                                        ${entry.reflection ? `<div class="text-gray-700">สภาวธรรม: ${escapeHTML(entry.reflection)}</div>` : practiceLockHtml(entry)}
+                                        <div class="flex flex-wrap items-center gap-2">${pmD30ShareControlsHtml(entry)}</div>
+                                        ${pmOverlapNoteHtml((pmLedger(currentSession.userId).info || {})[entry.id])}
+                                        ${((pmLedger(currentSession.userId).info || {})[entry.id] || {}).hold ? `<div>${pmConfirmBadgeHtml(currentSession.userId, 'd', entry)}</div>` : ''}
                                         ${currentSession && currentSession.role === 'student' ? (practiceCheckBadge(getPracticeCheck(currentSession.userId, 'd', entry.id), false) || '<div class="text-[11px] text-gray-500">⏳ รออาจารย์ตรวจ</div>') : ''}
                                     </div>
                                     <button type="button" onclick="removeDaily30PracticeEntry('${escapeHTML(entry.id)}')" class="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-semibold self-start sm:self-center shrink-0">
@@ -2318,6 +2129,13 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const out = (status, attended = 0, mins = 0) => ({ status, attended, mins });
             if (start && String(ses.date || '') < start) return out('before');
             if (rec.teacherStatus === 'ลา' || rec.teacherStatus === 'ขาด') return out('absent');
+            // 18b3: มีเวลาจาก Zoom ของคาบนี้ (นำเข้าและจับคู่แล้ว) ใช้ Zoom · ไม่มีใช้เวลาเช็กชื่อ
+            const z = rec.__zoom;
+            if (z) {
+                const attended = Math.max(0, Number(z.minutes) || 0);
+                const mins = Math.min(CLASS_PRACTICE_MAX_MIN, Math.floor(attended * CLASS_PRACTICE_RATE));
+                return Object.assign(out(!mins ? 'zero' : mins >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial', attended, mins), { source: 'zoom', ivs: (z.intervals || []).map(x => [Number(x[0]), Number(x[1])]) });
+            }
             if (a == null && b == null) return out('none');
             if (a == null || b == null) return out(classTimeOverdue(ses) ? 'pending' : 'open');
             const [w0, w1] = sessionWindow(ses);
@@ -2325,24 +2143,29 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const mins = Math.min(CLASS_PRACTICE_MAX_MIN, Math.floor(attended * CLASS_PRACTICE_RATE));
             return out(!mins ? 'zero' : mins >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial', attended, mins);
         }
+        // 18b2: คาบที่วันและเวลาทับกัน (เช่น คาบซ้ำในตาราง) นับเวลาที่ทับกันเพียงครั้งเดียว
         function classPracticeRows(sid) {
+            const cov = {};
             return classSessionsForPractice().map(ses => {
                 const rec = attRecord(sid, ses.id);
-                return Object.assign({ ses, rec }, classPracticeCalc(ses, rec));
+                const zrec = ((appData.zoom || {}).zoomAttendance || {})[`${sid}_${ses.id}`];
+                const r = classPracticeCalc(ses, zrec ? Object.assign({}, rec, { __zoom: zrec }) : rec);
+                if (r.attended > 0) {
+                    const [w0, w1] = sessionWindow(ses), d = String(ses.date || '');
+                    const ivs = r.ivs || [[Math.max(parseClockMinutes(rec.checkInTime), w0), Math.min(parseClockMinutes(rec.checkOutTime), w1)]];
+                    const net = ivs.reduce((t, iv) => t + pmLen(pmMinus(iv, cov[d])), 0);
+                    cov[d] = pmMerge((cov[d] || []).concat(ivs));
+                    if (net < r.attended) {
+                        const mins = Math.min(CLASS_PRACTICE_MAX_MIN, Math.floor(net * CLASS_PRACTICE_RATE));
+                        Object.assign(r, { dupMinutes: r.attended - net, attended: net, mins, status: !mins ? 'dup' : mins >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial' });
+                    }
+                }
+                return Object.assign({ ses, rec }, r);
             });
         }
         function retreatMinutes(r) { return Math.max(0, Number(r.days) || 0) * PRACTICE_DAY_MIN + Math.max(0, Number(r.hours) || 0) * 60; }
-        function practiceTotals(sid) {
-            const st = (appData.practiceByUser || {})[sid] || {};
-            const retreats = Array.isArray(st.retreats) ? st.retreats : [];
-            const d30 = Array.isArray(st.daily30) ? st.daily30 : [];
-            const p1 = retreats.reduce((a, r) => a + retreatMinutes(r), 0);
-            const p2 = classPracticeRows(sid).reduce((a, x) => a + x.mins, 0);
-            const p3 = d30.reduce((a, x) => a + (Number(x.durationMinutes) || 0), 0);
-            const total = p1 + p2 + p3;
-            const target = PRACTICE_TARGET_DAYS * PRACTICE_DAY_MIN;
-            return { retreats, d30, p1, p2, p3, total, target, remain: Math.max(0, target - total) };
-        }
+        // ชั่วโมงสะสม 4 ส่วน: คำนวณใน practice4.js (นับเวลาที่ทับกันครั้งเดียว · ไม่นับฉบับร่าง)
+        function practiceTotals(sid) { return pmLedger(sid); }
         function fmtHM(mins) {
             mins = Math.round(Number(mins) || 0);
             const h = Math.floor(mins / 60), m = mins % 60;
@@ -2392,6 +2215,23 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             showToast('บันทึกการปฏิบัติธรรมเรียบร้อยแล้ว');
             renderApp();
         };
+        // แนบ/แก้ลิงก์หลักฐานภายหลัง (ไม่กระทบการยืนยันชั่วโมง เพราะวันที่และจำนวนวันไม่เปลี่ยน)
+        window.saveRetreatDoc = function(id) {
+            if (currentSession?.role !== 'student' || currentSession.viewAs) return;
+            const v = (document.getElementById('rt-doc-' + id)?.value || '').trim();
+            if (v && !/^https:\/\//i.test(v)) return showToast('ลิงก์หลักฐานต้องขึ้นต้นด้วย https://', 'error');
+            const uid = currentSession.userId;
+            const cur0 = ((appData.practiceByUser[uid] || {}).retreats || []).find(r => r.id === id);
+            if (!v && cur0 && pmConfirmState(uid, 'r', cur0) === 'ok') return showToast('รายการนี้อนุมัติชั่วโมงแล้ว จึงลบหลักฐานไม่ได้ (แก้เป็นลิงก์ใหม่ได้)', 'error');
+            const store = Object.assign({}, appData.practiceByUser[uid] || {});
+            const at = new Date().toISOString();
+            // ประวัติการแนบ/แก้หลักฐาน (เก็บ 20 รายการล่าสุด)
+            store.retreats = (store.retreats || []).map(r => r.id === id ? Object.assign({}, r, { docLink: v, docAt: at, docHistory: (Array.isArray(r.docHistory) ? r.docHistory : []).concat([{ at, act: v ? (r.docLink ? 'แก้ลิงก์หลักฐาน' : 'แนบหลักฐาน') : 'ลบลิงก์หลักฐาน' }]).slice(-20) }) : r);
+            appData.practiceByUser[uid] = store;
+            saveAppData(appData);
+            showToast(v ? 'บันทึกลิงก์หลักฐานแล้ว' : 'ลบลิงก์หลักฐานแล้ว');
+            renderApp();
+        };
         window.removeRetreatEntry = function(id) {
             if (currentSession?.role !== 'student') return;
             if (!confirm('ลบรายการปฏิบัติธรรมนี้?')) return;
@@ -2435,7 +2275,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (isSanghaUser() && !own) return;
             const apply = base => {
                 const o = Object.assign({}, base);
-                Object.values(CHECKIN_FIELDS).flat().forEach(f => { if (rec[f]) o[f] = rec[f]; else delete o[f]; });
+                Object.values(CHECKIN_FIELDS).flat().concat(['timeHistory']).forEach(f => { if (rec[f]) o[f] = rec[f]; else delete o[f]; });
                 if (rec.teacherStatus && !o.teacherStatus) ['teacherStatus', 'teacherNote', 'markedBy', 'markedAt'].forEach(f => { if (rec[f] !== undefined) o[f] = rec[f]; });
                 return o;
             };
@@ -2444,13 +2284,36 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             appData.attendance[key] = apply(appData.attendance[key] || {});
             if (snap) snap[key] = JSON.stringify(apply(base));
         }
-        async function sendClassTimes(sesId, entries, onlyEmpty) {
+        // 18b2: แก้หรือล้างเวลาที่มีอยู่แล้วต้องใส่เหตุผล (เก็บในประวัติการแก้ไข)
+        function askTimeReason(n) {
+            const r = prompt(`เหตุผลที่แก้ไขหรือล้างเวลาเดิม${n > 1 ? ` (${n} คน)` : ''} — จำเป็นต้องระบุ เช่น "นักศึกษาแจ้งว่ากดผิด" หรือ "ตรวจกับ Zoom แล้ว"`, '');
+            if (r === null) return null;
+            if (!r.trim()) { showToast('กรุณาระบุเหตุผลการแก้ไขเวลา', 'error'); return null; }
+            return r.trim().slice(0, 200);
+        }
+        function timeHistoryButton(sid, sesId, rec) {
+            const h = ((rec || checkinRec(sid, sesId)).timeHistory) || [];
+            if (!h.length) return '';
+            return `<button type="button" onclick="showTimeHistory('${escapeHTML(sid)}', '${escapeHTML(sesId)}')" class="block text-[11px] font-semibold text-sky-800 underline">🕘 ประวัติแก้ไขเวลา (${h.length})</button>`;
+        }
+        window.showTimeHistory = function(sid, sesId) {
+            const rec = (isSanghaUser() ? attRecord(sid, sesId) : checkinRec(sid, sesId)) || {};
+            const h = (rec.timeHistory || []).slice().reverse();
+            const ses = (appData.sessions || []).find(x => x.id === sesId) || {};
+            const role = { admin: 'Admin', teacher: 'อาจารย์', ta: 'TA', sangha: 'สังฆมิตตา', student: 'นักศึกษา' };
+            openModal('ประวัติการแก้ไขเวลาเข้า-ออก', `<p class="text-gray-600 mb-3">${formatThaiDate(ses.date)} • ${escapeHTML(ses.title || '')}</p>
+                <div class="space-y-2">${h.map(x => `<div class="p-3 rounded-xl bg-cream-50 border border-cream-200">
+                    <div class="font-bold text-earth-800">เวลา${x.field === 'out' ? 'ออก' : 'เข้า'}: ${escapeHTML(x.from || '(ว่าง)')} → ${escapeHTML(x.to || '(ล้าง)')}</div>
+                    <div class="text-gray-700">โดย ${escapeHTML(x.by || '-')} (${escapeHTML(role[x.role] || x.role || '-')}) • ${escapeHTML(new Date(x.at).toLocaleString('th-TH'))}</div>
+                    ${x.reason ? `<div class="text-gray-700">เหตุผล: ${escapeHTML(x.reason)}</div>` : ''}</div>`).join('') || '<p class="text-gray-500">ยังไม่มีประวัติ</p>'}</div>`);
+        };
+        async function sendClassTimes(sesId, entries, onlyEmpty, reason) {
             if (checkinBusy) return null;
             if (!canCheckinFor(sesId)) { denySession(); return null; }
             if (serverVersion !== null && serverVersion < '2026-12-13') { showToast('ส่วนนี้ใช้ได้เมื่อผู้ดูแลระบบอัปเดต Apps Script เป็นเวอร์ชัน 2026-12-13', 'error'); return null; }
             checkinBusy = true; renderApp();
             try {
-                const r = await lmsCall('lmsSetClassTimes', { sessionId: sesId, entries, onlyEmpty: !!onlyEmpty });
+                const r = await lmsCall('lmsSetClassTimes', { sessionId: sesId, entries, onlyEmpty: !!onlyEmpty, reason: reason || '' });
                 Object.keys(r.records || {}).forEach(k => mergeCheckinRecord(k, r.records[k]));
                 return r;
             } catch (e) {
@@ -2470,7 +2333,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             });
             const t = w => { const v = entry[CHECKIN_FIELDS[w][0]]; return parseClockMinutes(v !== undefined ? v : rec[CHECKIN_FIELDS[w][0]]); };
             if (t('in') != null && t('out') != null && t('out') <= t('in')) return showToast('เวลาออกต้องหลังเวลาเข้า', 'error');
-            const r = await sendClassTimes(sesId, [entry], false);
+            let reason = '';
+            if (['in', 'out'].some(w => entry[CHECKIN_FIELDS[w][0]] !== undefined && rec[CHECKIN_FIELDS[w][0]])) { reason = askTimeReason(1); if (!reason) return; }
+            const r = await sendClassTimes(sesId, [entry], false, reason);
             if (!r) return;
             ['in', 'out'].forEach(w => delete checkinDraft[`${sid}_${sesId}_${w}`]);
             showToast(r.denied ? 'ล้างได้เฉพาะเวลาที่บันทึกแทนไว้ (เวลาที่นักศึกษาเช็กเอง แก้ไขได้แต่ล้างไม่ได้)' : 'บันทึกเวลาแล้ว', r.denied ? 'error' : 'success');
@@ -2491,14 +2356,15 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (!ids.length) return showToast('กรุณาติ๊กเลือกนักศึกษาก่อน', 'error');
             if (!checkinBulk.in && !checkinBulk.out) return showToast('กรุณาใส่เวลาเข้าหรือเวลาออก', 'error');
             if (checkinBulk.in && checkinBulk.out && checkinBulk.out <= checkinBulk.in) return showToast('เวลาออกต้องหลังเวลาเข้า', 'error');
-            if (checkinBulk.overwrite && !confirm(`เขียนทับเวลาเดิมของนักศึกษาที่เลือก ${ids.length} คน?`)) return;
+            let reason = '';
+            if (checkinBulk.overwrite) { if (!confirm(`เขียนทับเวลาเดิมของนักศึกษาที่เลือก ${ids.length} คน?`)) return; reason = askTimeReason(ids.length); if (!reason) return; }
             const entries = ids.map(studentId => {
                 const e = { studentId };
                 if (checkinBulk.in) e.checkInTime = checkinBulk.in;
                 if (checkinBulk.out) e.checkOutTime = checkinBulk.out;
                 return e;
             });
-            const r = await sendClassTimes(sesId, entries, !checkinBulk.overwrite);
+            const r = await sendClassTimes(sesId, entries, !checkinBulk.overwrite, reason);
             if (!r) return;
             checkinPicked = new Set();
             showToast(`บันทึกเวลาแล้ว ${r.changed} คน${r.kept ? ` · คงเวลาเดิมไว้ ${r.kept} ช่อง` : ''}`);
@@ -2539,7 +2405,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (!v) return showToast('กรุณาใส่เวลา', 'error');
             const other = parseClockMinutes(checkinRec(sid, sesId)[CHECKIN_FIELDS[which === 'out' ? 'in' : 'out'][0]]);
             if (other != null && (which === 'out' ? parseClockMinutes(v) <= other : parseClockMinutes(v) >= other)) return showToast('เวลาออกต้องหลังเวลาเข้า', 'error');
-            const r = await sendClassTimes(sesId, [{ studentId: sid, [CHECKIN_FIELDS[which][0]]: v }], true);
+            const r = await sendClassTimes(sesId, [{ studentId: sid, [CHECKIN_FIELDS[which][0]]: v }], true, 'ยืนยันเวลา (นักศึกษาลืมเช็กชื่อ' + (which === 'out' ? 'ออก)' : 'เข้า)'));
             if (!r) return;
             delete confirmDraft[`${sid}_${sesId}`];
             showToast(r.changed ? 'ยืนยันเวลาแล้ว ระบบคำนวณชั่วโมงให้อัตโนมัติ' : 'มีผู้ยืนยันเวลานี้ไว้แล้ว', r.changed ? 'success' : 'info');
@@ -2743,12 +2609,15 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <div class="text-center text-[10px] text-gray-500">ชั่วโมงสะสม</div>
                 </div>
                 <div class="p-4 rounded-2xl border text-center" style="${done ? 'background:#FFF8E1;border-color:#F2CF74;color:#7A5200' : 'background:#F1FBF7;border-color:#BDE6D6;color:#1B5544'}">${message}</div>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    ${card('<span class="text-2xl">🛕🌳</span>', 'วัดและต้นโพธิ์', 'ส่วนที่ 1 ปฏิบัติธรรมที่วิปัสสนาธุระและวัดอื่น ๆ', t.p1, `${t.retreats.length} รายการ`, 'background:#EEFAF5;border-color:#BDE6D6', 'background:#D3F2E6')}
-                    ${card('🧘', 'คนนั่งสมาธิ', 'ส่วนที่ 2 ปฏิบัติธรรมในชั้นเรียน', t.p2, `${classPracticeRows(sid).filter(x => x.mins > 0).length} คาบ`, 'background:#EFF8FE;border-color:#BFE0F5', 'background:#D6ECFA')}
-                    ${card('<span class="flex flex-col items-center"><span class="text-2xl leading-none">🌱</span><span class="text-2xl leading-none -mt-1">🤲</span></span>', 'ต้นอ่อนในอุ้งมือ', 'ส่วนที่ 3 วิปัสสนาในชีวิตประจำวัน', t.p3, `${t.d30.length} รอบ`, 'background:#FFFBEA;border-color:#F3E3A6', 'background:#FFF1C2')}
+                ${pmProgressHtml(t)}
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    ${card('<span class="text-2xl">🛕🌳</span>', 'วัดและต้นโพธิ์', 'ส่วนที่ 1 การปฏิบัติธรรม ณ สถานปฏิบัติธรรม', t.p1, `${t.retreats.length} รายการ${t.p1Pending ? ` · ⏳ รอยืนยัน ${fmtHM(t.p1Pending)}` : ''}`, 'background:#EEFAF5;border-color:#BDE6D6', 'background:#D3F2E6')}
+                    ${card('🧘', 'คนนั่งสมาธิ', 'ส่วนที่ 2 การปฏิบัติธรรมในชั้นเรียน', t.p2, `${classPracticeRows(sid).filter(x => x.mins > 0).length} คาบ`, 'background:#EFF8FE;border-color:#BFE0F5', 'background:#D6ECFA')}
+                    ${card('🌱', 'ต้นอ่อน', 'ส่วนที่ 3 การปฏิบัติธรรมประจำวัน', t.p3, `${t.daily.length} ช่วง${t.countDaily ? '' : ' · ไม่นับรวม'}${t.p3Pending ? ` · ⏳ รอตรวจ ${fmtHM(t.p3Pending)}` : ''}`, 'background:#F4FAEE;border-color:#CFE6B8', 'background:#E2F2D0')}
+                    ${card('🪷', 'ดอกบัว', 'ส่วนที่ 4 วิปัสสนาในชีวิตประจำวัน 30 วัน', t.p4, `${t.d30.length} รอบ${t.p4Pending ? ` · ⏳ รอตรวจ ${fmtHM(t.p4Pending)}` : ''}`, 'background:#FFFBEA;border-color:#F3E3A6', 'background:#FFF1C2')}
                 </div>
-                <p class="text-center text-[11px] text-gray-500">รวม 3 ส่วน ไม่น้อยกว่า ${PRACTICE_TARGET_DAYS} วัน (8 ชั่วโมง = 1 วัน) · ภาพดอกบัวแสดงเฉพาะชั่วโมงการฝึกที่บันทึกไว้ ไม่ได้บอกระดับการบรรลุธรรมหรือคุณภาพจิต</p>
+                ${t.overlaps.length || t.pending.length ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-center">${t.overlaps.length ? `⚠️ มีเวลาทับซ้อน ${t.overlaps.length} รายการ (หักแล้ว ${fmtHM(t.overlaps.reduce((a, x) => a + x.minutes, 0))} — นับเวลาที่ซ้ำครั้งเดียว)` : ''}${t.overlaps.length && t.pending.length ? ' · ' : ''}${t.pending.length ? `⏳ รอตรวจสอบ ${t.pending.length} รายการ` : ''}</div>` : ''}
+                <p class="text-center text-[11px] text-gray-500">ชั่วโมงสะสมนับเฉพาะที่ยืนยันแล้ว (ส่วนที่ 1 เมื่ออาจารย์ยืนยัน) · รวม 4 ส่วน${t.countDaily ? '' : ' (ส่วนที่ 3 ไม่นับรวม)'} ไม่น้อยกว่า ${PRACTICE_TARGET_DAYS} วัน (8 ชั่วโมง = 1 วัน) · เวลาที่ทับซ้อนนับครั้งเดียว · ฉบับร่างไม่นับ · ภาพดอกบัวแสดงเฉพาะชั่วโมงการฝึกที่บันทึกไว้ ไม่ได้บอกระดับการบรรลุธรรมหรือคุณภาพจิต</p>
             </div>`;
         }
         // ตำแหน่งแถบให้ตรงกับดอกบัวแต่ละระยะ (แต่ละระยะกว้างเท่ากัน)
@@ -2768,7 +2637,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             <div class="bg-white p-5 rounded-2xl border border-cream-200 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
                     <div>
-                        <h3 class="text-base font-bold text-earth-800">แนวทางการปฏิบัติธรรม 3 ส่วน รวมกันไม่น้อยกว่า 30 วัน</h3>
+                        <h3 class="text-base font-bold text-earth-800">แนวทางการปฏิบัติธรรม 4 ส่วน รวมกันไม่น้อยกว่า 30 วัน</h3>
                         <p class="text-gray-500">ตามเกณฑ์หลักสูตรประกาศนียบัตรการปรึกษาเชิงจิตวิทยาแนววิปัสสนาภาวนา (ป.จว.)</p>
                     </div>
                     ${isAdmin ? `<button type="button" onclick="practiceLinksEditing = !practiceLinksEditing; renderApp();" class="px-3 py-1.5 rounded-lg bg-earth-800 text-white font-semibold">${practiceLinksEditing ? 'ปิดการแก้ไข' : '✏️ ตั้งค่าลิงก์เอกสาร'}</button>` : ''}
@@ -2810,10 +2679,11 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
                     <div>
                         <span class="inline-block px-3 py-0.5 rounded-full bg-sage-100 text-sage-900 font-bold mb-1">ส่วนที่ 1</span>
-                        <h3 class="text-base font-bold text-earth-800">ปฏิบัติธรรมที่วิปัสสนาธุระและวัดอื่นๆ</h3>
+                        <h3 class="text-base font-bold text-earth-800">🛕 การปฏิบัติธรรม ณ สถานปฏิบัติธรรม</h3><div class="text-gray-500">Meditation Retreat · สถาบันวิปัสสนาธุระและวัดอื่น ๆ</div>
                     </div>
-                    <div class="px-3 py-1.5 rounded-xl bg-sage-50 border border-sage-200 font-bold text-sage-900">รวม ${fmtHM(t.p1)} (≈ ${fmtDays(t.p1)} วัน)</div>
+                    <div class="px-3 py-1.5 rounded-xl bg-sage-50 border border-sage-200 font-bold text-sage-900">อนุมัติแล้ว ${fmtHM(t.p1)} (≈ ${fmtDays(t.p1)} วัน)${t.p1Pending ? `<div class="text-[11px] font-semibold text-amber-800">⏳ รออนุมัติ ${fmtHM(t.p1Pending)}</div>` : ''}</div>
                 </div>
+                <div class="p-3 rounded-xl bg-cream-50 border border-cream-200 text-gray-700">นักศึกษากรอกสถานที่ วันที่ จำนวนวัน และแนบหลักฐานด้วยตนเอง · ระบบคำนวณ 1 วัน = 8 ชั่วโมง · บันทึกก่อนแล้วแนบหลักฐาน (หนังสือรับรอง/เกียรติบัตร) ภายหลังได้ · ต้องมีหลักฐานก่อนจึงอนุมัติได้ · นับเข้าชั่วโมงสะสมเมื่ออาจารย์ จว 002 หรือ Admin อนุมัติแล้วเท่านั้น<div class="mt-1 flex flex-wrap gap-2 text-[11px]"><span>🟢 อนุมัติแล้ว</span><span>🟡 รออนุมัติ</span><span>🟠 แก้ไขหลังอนุมัติ</span><span>🔴 ยังไม่มีหลักฐาน</span></div></div>
                 ${isSelf ? `
                 <form onsubmit="addRetreatEntry(event)" class="grid grid-cols-1 sm:grid-cols-6 gap-3 p-4 rounded-xl bg-sage-50/60 border border-sage-200">
                     <div class="sm:col-span-6">
@@ -2852,8 +2722,12 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                 </div>
                             </div>
                             <div class="text-gray-600">${r.startDate ? formatThaiDate(r.startDate) : ''}${r.endDate && r.endDate !== r.startDate ? ` – ${formatThaiDate(r.endDate)}` : ''}${r.note ? ` • ${escapeHTML(r.note)}` : ''}</div>
-                            ${doc ? `<a href="${escapeHTML(doc)}" target="_blank" rel="noopener noreferrer" class="text-sage-700 underline break-all">📎 เอกสารปฏิบัติธรรม</a>` : (r.docLink ? `<div class="text-gray-500 break-all">📎 ${escapeHTML(r.docLink)}</div>` : '<div class="text-amber-800">ยังไม่ได้แนบเอกสาร</div>')}
-                            ${chk ? practiceCheckBadge(chk, false) : ''}
+                            ${doc ? `<a href="${escapeHTML(doc)}" target="_blank" rel="noopener noreferrer" class="text-sage-700 underline break-all">📎 เอกสารปฏิบัติธรรม</a>` : (r.docLink ? `<div class="text-gray-500 break-all">📎 ${escapeHTML(r.docLink)}</div>` : '<div class="text-rose-800 font-semibold">ยังไม่ได้แนบหลักฐาน — ต้องมีหลักฐานก่อนจึงจะอนุมัติชั่วโมงได้ (แนบภายหลังได้)</div>')}
+                            ${isSelf ? `<div class="flex flex-col sm:flex-row gap-2"><input id="rt-doc-${escapeHTML(r.id)}" type="text" value="${escapeHTML(r.docLink || '')}" placeholder="https://drive.google.com/... ลิงก์หลักฐาน" class="flex-1 px-3 py-1.5 rounded-lg border border-cream-200 bg-white"><button type="button" onclick="saveRetreatDoc('${escapeHTML(r.id)}')" class="px-3 py-1.5 rounded-lg bg-white border border-sage-300 text-sage-900 font-bold whitespace-nowrap">${r.docLink ? 'แก้ลิงก์หลักฐาน' : '📎 แนบหลักฐาน'}</button></div>` : ''}
+                            <div class="flex flex-wrap items-center gap-2">${pmConfirmBadgeHtml(sid, 'r', r)}</div>
+                            ${pmConfirmButtonsHtml(sid, 'r', r)}
+                            ${chk && chk.comment ? `<div class="text-gray-800"><b>ข้อคิดเห็นจากอาจารย์:</b> ${escapeHTML(chk.comment)}</div>` : ''}
+                            ${pmRetreatReflectionHtml(sid, r)}
                         </div>`;
                     }).join('')}
                 </div>
@@ -2874,14 +2748,15 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 absent: pill('bg-gray-100 text-gray-700', `${escapeHTML(x.rec.teacherStatus || '')} ไม่นับชั่วโมง`),
                 before: x.rec.checkInTime || x.rec.checkOutTime ? pill('bg-gray-100 text-gray-700', 'ก่อนวันเริ่มนับ') : '<span class="text-gray-400">ก่อนวันเริ่มนับ</span>',
                 open: pill('bg-gray-100 text-gray-700', 'ยังไม่ครบเข้า-ออก'),
-                pending: pill('bg-amber-100 text-amber-900', `⏳ รอยืนยันเวลา${x.rec.checkInTime ? 'ออก' : 'เข้า'}`)
-            }[x.status] || '<span class="text-gray-400">-</span>');
+                pending: pill('bg-amber-100 text-amber-900', `⏳ รอยืนยันเวลา${x.rec.checkInTime ? 'ออก' : 'เข้า'}`),
+                dup: pill('bg-gray-100 text-gray-700', 'เวลาซ้ำกับคาบอื่นในวันเดียวกัน ไม่นับซ้ำ')
+            }[x.status] || '<span class="text-gray-400">-</span>') + (x.dupMinutes && x.status !== 'dup' ? `<div class="text-[11px] text-gray-600">ไม่นับ ${fmtHM(x.dupMinutes)} ที่ซ้ำกับคาบอื่น</div>` : '') + (x.source === 'zoom' ? `<div class="text-[11px] text-sky-800">🎥 จากเวลา Zoom ${fmtHM(x.attended)}</div>` : '');
             return `
             <div class="bg-white p-5 rounded-2xl border-2 border-teal-200 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
                     <div>
                         <span class="inline-block px-3 py-0.5 rounded-full bg-teal-100 text-teal-900 font-bold mb-1">ส่วนที่ 2</span>
-                        <h3 class="text-base font-bold text-earth-800">ปฏิบัติธรรมในชั้นเรียน</h3>
+                        <h3 class="text-base font-bold text-earth-800">🧘 การปฏิบัติธรรมในชั้นเรียน</h3><div class="text-gray-500">In-Class Practice</div>
                         <p class="text-gray-600">ได้ 50% ของเวลาเข้าเรียนจริง ไม่เกิน 1 ชม. 30 นาทีต่อครั้ง คำนวณจากเวลาเช็กชื่อเข้า-ออก · ลาหรือขาดเรียนไม่นับ</p>
                         <p class="text-gray-600">${start ? `เริ่มนับตั้งแต่ ${formatThaiDate(start)} · ` : ''}${staff ? 'บันทึกหรือแก้เวลาในตารางนี้ได้ ระบบคำนวณใหม่ให้ทันที' : 'ลืมเช็กชื่อ ให้แจ้งอาจารย์ TA สังฆมิตตา หรือ Admin ยืนยันเวลาให้'}</p>
                     </div>
@@ -2914,7 +2789,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                     <td class="p-2.5">${cell('in')}</td>
                                     <td class="p-2.5">${cell('out')}</td>
                                     <td class="p-2.5 font-bold ${x.mins ? 'text-teal-800' : 'text-gray-400'}">${x.mins ? `${fmtHM(x.mins)}<div class="text-[11px] font-normal text-gray-600">เรียนจริง ${fmtHM(x.attended)}</div>` : x.status === 'none' || x.status === 'before' ? '-' : '0 นาที'}</td>
-                                    <td class="p-2.5 space-y-1">${statusPill(x)}${can ? checkinSaveButton(sid, x.ses.id) : ''}</td>
+                                    <td class="p-2.5 space-y-1">${statusPill(x)}${can ? checkinSaveButton(sid, x.ses.id) : ''}${timeHistoryButton(sid, x.ses.id, x.rec)}</td>
                                 </tr>`;
                             }).join('')}
                         </tbody>
@@ -2932,10 +2807,10 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             <div class="bg-white p-5 rounded-2xl border-2 border-cream-200 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
                     <div>
-                        <span class="inline-block px-3 py-0.5 rounded-full bg-cream-100 text-earth-800 font-bold mb-1">ส่วนที่ 3</span>
-                        <h3 class="text-base font-bold text-earth-800">การปฏิบัติวิปัสสนาในชีวิตประจำวัน</h3>
+                        <span class="inline-block px-3 py-0.5 rounded-full bg-cream-100 text-earth-800 font-bold mb-1">ส่วนที่ 4</span>
+                        <h3 class="text-base font-bold text-earth-800">🪷 วิปัสสนาในชีวิตประจำวัน 30 วัน</h3><div class="text-gray-500">30-Day Vipassana Practice</div>
                     </div>
-                    <div class="px-3 py-1.5 rounded-xl bg-cream-50 border border-cream-200 font-bold text-earth-800">รวม ${fmtHM(t.p3)} (≈ ${fmtDays(t.p3)} วัน)</div>
+                    <div class="px-3 py-1.5 rounded-xl bg-cream-50 border border-cream-200 font-bold text-earth-800">รวม ${fmtHM(t.p4)} (≈ ${fmtDays(t.p4)} วัน)</div>
                 </div>
                 <ul class="list-disc pl-5 space-y-1 text-gray-800">
                     <li>บันทึกการเจริญสติปัฏฐานในชีวิตประจำวันอย่างต่อเนื่อง (นับเวลาสะสม 8 ชั่วโมง เทียบเท่า 1 วันปฏิบัติธรรม) ควบคู่การส่งอารมณ์กับคณาจารย์</li>
@@ -2946,17 +2821,24 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             </div>`;
         }
 
+        // หน้าการปฏิบัติธรรม: สรุป 4 ส่วน + เมนู 4 ช่อง (แสดงเฉพาะส่วนที่เลือก)
+        function renderPracticeSections(sid, isSelf) {
+            const t = practiceTotals(sid);
+            const body = {
+                1: () => `${renderPracticeGuide()}${renderRetreatSection(sid, isSelf)}`,
+                2: () => renderClassPracticeSection(sid, isSelf),
+                3: () => pmDailySectionHtml(sid),
+                4: () => `${renderDailyLifeHeader(sid)}${isSelf ? renderDaily30PracticeSection() : pmD30StaffListHtml(sid)}${pmFinal30Html(sid)}`
+            }[pmSection] || (() => '');
+            return `${pmIntroHtml()}${pmTabsHtml(t)}<div role="tabpanel" class="space-y-6">${body()}</div>`;
+        }
         function renderPracticeTab() {
             const role = currentSession.role;
             if (role === 'student') {
                 const uid = currentSession.userId;
                 return `<div class="space-y-6 text-xs">
                     ${renderPracticeSummary(uid, true)}
-                    ${renderPracticeGuide()}
-                    ${renderRetreatSection(uid, true)}
-                    ${renderClassPracticeSection(uid, true)}
-                    ${renderDailyLifeHeader(uid)}
-                    ${renderDaily30PracticeSection()}
+                    ${renderPracticeSections(uid, true)}
                 </div>`;
             }
             const students = appData.students || [];
@@ -2964,19 +2846,17 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const sid = practiceViewStudentId;
             return `<div class="space-y-6 text-xs">
                 ${renderPendingClassTimes()}
+                ${pmRulesAdminHtml()}
                 <div class="bg-white p-4 rounded-2xl border border-cream-200 flex flex-col sm:flex-row sm:items-center gap-3">
                     <label class="font-bold text-earth-800 shrink-0">ดูและบันทึกของนักศึกษา:</label>
-                    <select onchange="practiceViewStudentId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
-                        ${students.map(s => { const t = practiceTotals(s.id); return `<option value="${escapeHTML(s.id)}" ${s.id === sid ? 'selected' : ''}>${escapeHTML(s.code)} • ${escapeHTML(s.name)} — ${fmtDays(t.total)} วัน${t.total >= t.target ? ' ✓' : ''}</option>`; }).join('')}
+                    <select onchange="practiceViewStudentId = this.value; renderApp();" class="flex-1 min-w-0 max-w-full px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
+                        ${students.map(s => { const t = practiceTotals(s.id); return `<option value="${escapeHTML(s.id)}" ${s.id === sid ? 'selected' : ''}>${escapeHTML(s.code)} • ${escapeHTML(s.name)} — ${fmtDays(t.total)} วัน${t.total >= t.target ? ' ✓' : ''}${t.pending.length ? ' ⏳' : ''}</option>`; }).join('')}
                     </select>
                 </div>
                 ${sid ? `
                     ${renderPracticeSummary(sid, false)}
-                    ${renderPracticeGuide()}
-                    ${renderRetreatSection(sid, false)}
-                    ${renderClassPracticeSection(sid, false)}
-                    ${renderDailyLifeHeader(sid)}
-                    ${canGrade() ? `<div class="p-4 rounded-2xl bg-sage-50 border border-sage-200 text-sage-900">อ่านบันทึกในชีวิตประจำวัน เขียน Comment และส่ง Emoji ให้กำลังใจได้ที่เมนู <b>งานสอน (อาจารย์) → ตรวจบันทึกปฏิบัติธรรม</b> <button type="button" onclick="teachStudentId = '${escapeHTML(sid)}'; teachSubTab = 'practice'; goTab('teaching');" class="ml-2 px-3 py-1.5 rounded-lg bg-sage-600 text-white font-bold">ไปที่หน้าตรวจของนักศึกษาคนนี้</button></div>` : ''}
+                    ${pmReviewExtrasHtml(sid)}
+                    ${renderPracticeSections(sid, false)}
                 ` : '<div class="text-gray-500">ยังไม่มีรายชื่อนักศึกษา</div>'}
             </div>`;
         }
@@ -3166,6 +3046,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             if (ses && due) due.value = nextSessionDateAfter(teachSubject, ses.date) || '';
         };
         window.goTab = function(id) {
+            if (currentTab === 'review_center' && id !== currentTab && typeof rcGuardLeave === 'function' && !rcGuardLeave()) return;
+            if (id !== 'review_center') document.body.classList.remove('rc-quick');
             currentTab = id;
             renderApp();
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3188,8 +3070,14 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         // ----- สถานะ "อาจารย์ตรวจแล้ว" ของบันทึกปฏิบัติธรรมรายรายการ (เก็บในแท็บ LMS คะแนนอาจารย์) -----
         // type: 'd' = บันทึกการปฏิบัติในชีวิตประจำวัน (id ของรายการ), 'j' = บันทึกการเรียนรู้โปรแกรม 28 วัน (เลขวัน)
         function practiceCheckKey(sid, type, id) { return `${sid}_chk_${type}_${id}`; }
-        function getPracticeCheck(sid, type, id) { return (appData.reviews || {})[practiceCheckKey(sid, type, id)] || null; }
-        function journalHasContent(x) { return Boolean(x && (x.truth || x.action || x.discomfort)); }
+        // ยกเลิกการตรวจ/อนุมัติ = เซิร์ฟเวอร์เก็บเป็น revoked พร้อมประวัติ (ไม่ลบ) → ถือว่ายังไม่ได้ตรวจ
+        function getPracticeCheck(sid, type, id) { const c = (appData.reviews || {})[practiceCheckKey(sid, type, id)]; return c && !c.revoked ? c : null; }
+        function journalHasContent(x) { return Boolean(x && (x.truth || x.action || x.discomfort || x.hasText)); }
+        // เนื้อหาที่เซิร์ฟเวอร์ไม่ส่งมา (บันทึกส่วนตัว/ไม่ได้ส่งให้อาจารย์ตรวจ/โหมดดูแทน) — 17.12.69
+        function practiceLockHtml(x) {
+            if (!x || !x.hidden) return '';
+            return `<div class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-900">🔒 ${x.hasText ? 'เนื้อหาบันทึกเป็นข้อมูลส่วนตัวของนักศึกษา (ยังไม่ได้ส่งให้อาจารย์ตรวจ)' : 'ไม่มีข้อความบันทึก'}</div>`;
+        }
         function journalUpdatedAt(sid, day) { const st = (appData.practiceByUser || {})[sid] || {}; return ((st.journal || {})[day] || {}).updatedAt || ''; }
         function journalNeedsCheck(sid, day, x) {
             if (!journalHasContent(x)) return false;
@@ -3209,7 +3097,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 if (e && (e.date || '') > latest) latest = e.date;
             });
             (Array.isArray(st.retreats) ? st.retreats : []).forEach(r => {
-                if (r && r.id && !getPracticeCheck(sid, 'r', r.id)) items.push({ type: 'r', id: String(r.id) });
+                if (r && r.id && pmShare(r) !== 'draft' && pmConfirmState(sid, 'r', r) !== 'ok') items.push({ type: 'r', id: String(r.id) });
                 const c = String((r && r.createdAt) || '').slice(0, 10);
                 if (c > latest) latest = c;
             });
@@ -3234,7 +3122,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
         }
         // อาจารย์ส่ง Emoji ให้กำลังใจต่อบันทึกปฏิบัติธรรม (ถือว่าตรวจแล้วด้วย)
         window.reactPractice = function(sid, type, id, e) {
-            if (!canGrade()) return;
+            if (!pmCanReview()) return; // เฉพาะ Admin และอาจารย์ผู้รับผิดชอบ (เซิร์ฟเวอร์ตรวจซ้ำ)
+            if (type === 'r' && !getPracticeCheck(sid, 'r', id)) return showToast('ส่วนที่ 1: กรุณาอนุมัติชั่วโมงก่อน แล้วจึงส่งกำลังใจ', 'error');
             const k = practiceCheckKey(sid, type, id);
             appData.reviews = appData.reviews || {};
             const old = appData.reviews[k] || {
@@ -3246,7 +3135,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             renderApp();
         };
         window.markPracticeChecked = function(sid, type, id, inputId) {
-            if (!canGrade()) return;
+            if (!pmCanReview()) return; // เฉพาะ Admin และอาจารย์ผู้รับผิดชอบ (เซิร์ฟเวอร์ตรวจซ้ำ)
+            if (type === 'r' && !pmHasEvidence(pmFindItem(sid, 'r', id))) return showToast('ต้องมีหลักฐาน (ลิงก์หนังสือรับรอง/เกียรติบัตร) ก่อนจึงจะอนุมัติชั่วโมงได้', 'error');
             const comment = inputId ? (document.getElementById(inputId)?.value || '').trim() : '';
             appData.reviews = appData.reviews || {};
             const prevChk = appData.reviews[practiceCheckKey(sid, type, id)] || {};
@@ -3255,6 +3145,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 kind: practiceKindLabel(type, id),
                 itemType: type, itemId: String(id), comment, seenUpdatedAt: type === 'j' ? journalUpdatedAt(sid, id) : '',
                 emoji: prevChk.emoji || '',
+                // ส่วนที่ 1/3: "ตรวจแล้ว" = ยืนยันชั่วโมงของข้อมูลชุดนี้ (แก้วันที่ภายหลัง → รอยืนยันใหม่)
+                ...((type === 'r' || type === 'y' || type === 'd') ? { confirmSig: pmItemSig(type, pmFindItem(sid, type, id)) } : {}),
                 by: currentSession.displayName, at: new Date().toISOString()
             };
             saveAppData(appData);
@@ -3262,21 +3154,23 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             renderApp();
         };
         window.unmarkPracticeChecked = function(sid, type, id) {
-            if (!canGrade()) return;
+            if (!pmCanReview()) return; // เฉพาะ Admin และอาจารย์ผู้รับผิดชอบ (เซิร์ฟเวอร์ตรวจซ้ำ)
             delete (appData.reviews || {})[practiceCheckKey(sid, type, id)];
             saveAppData(appData);
             renderApp();
         };
         window.markAllPracticeChecked = function(sid) {
-            if (!canGrade()) return;
-            const { items } = practicePendingItems(sid);
-            if (!items.length) return;
+            if (!pmCanReview()) return; // เฉพาะ Admin และอาจารย์ผู้รับผิดชอบ (เซิร์ฟเวอร์ตรวจซ้ำ)
+            // ส่วนที่ 1 ต้องยืนยันชั่วโมงทีละรายการหลังดูหลักฐาน จึงไม่รวมในปุ่มตรวจทั้งหมด
+            const items = practicePendingItems(sid).items.filter(it => it.type !== 'r');
+            if (!items.length) return showToast('ส่วนที่ 1 กรุณายืนยันชั่วโมงทีละรายการหลังตรวจหลักฐาน');
             const now = new Date().toISOString();
             items.forEach(it => {
                 appData.reviews[practiceCheckKey(sid, it.type, it.id)] = {
                     studentId: sid, subject: '',
                     kind: practiceKindLabel(it.type, it.id),
                     itemType: it.type, itemId: it.id, comment: '', seenUpdatedAt: it.type === 'j' ? journalUpdatedAt(sid, it.id) : '',
+                    ...(it.type === 'd' ? { confirmSig: pmItemSig('d', pmFindItem(sid, 'd', it.id)) } : {}),
                     by: currentSession.displayName, at: now
                 };
             });
@@ -3623,7 +3517,25 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const past = list.filter(s => s.date <= today);
             return (past[past.length - 1] || list[0] || {}).id || '';
         }
-        function reflectionHasContent(r) { return Boolean(r && (r.gained || r.struck || r.applied || r.message)); }
+        function reflectionHasContent(r) { return Boolean(r && (r.gained || r.struck || r.applied || r.message || r.hasText)); }
+        // แบบประเมินตนเอง (บุคลากร): อาจารย์ผู้รับผิดชอบเห็นคะแนน · บทบาทอื่นเห็นเฉพาะว่าทำแล้ว (เซิร์ฟเวอร์ตัดข้อมูลให้แล้ว)
+        function renderAssessStaffTable() {
+            const cell = v => {
+                if (!v) return '<span class="text-gray-400">ยังไม่ทำ</span>';
+                const when = v.updatedAt ? ` <span class="text-[11px] text-gray-500">${formatThaiDate(String(v.updatedAt).slice(0, 10))}</span>` : '';
+                if (v.hidden) return `<span class="font-semibold text-emerald-800">✓ ทำแล้ว</span>${when}`;
+                return `<span class="font-semibold">${[v.q1, v.q2, v.q3, v.q4].map(x => escapeHTML(String(x ?? '-'))).join(' · ')}</span>${when}${v.note ? `<div class="text-gray-600 whitespace-pre-wrap">${escapeHTML(v.note)}</div>` : ''}`;
+            };
+            const all = appData.selfAssessments || {};
+            const anyHidden = Object.values(all).some(x => Object.values(x || {}).some(v => v && v.hidden));
+            return `<div class="bg-white p-5 rounded-2xl border border-cream-200 space-y-3">
+                <div class="font-bold text-earth-800">สถานะแบบประเมินตนเองของนักศึกษา</div>
+                ${anyHidden || !Object.keys(all).length ? '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">🔒 คำตอบเป็นข้อมูลส่วนบุคคล — อ่านได้เฉพาะนักศึกษาเจ้าของและอาจารย์ผู้รับผิดชอบ บทบาทอื่นเห็นเฉพาะสถานะว่าทำแล้วหรือยัง</div>' : ''}
+                <div class="overflow-x-auto"><table class="w-full text-left"><thead class="bg-cream-50 text-gray-600"><tr><th class="p-2">นักศึกษา</th><th class="p-2">ก่อนเรียน</th><th class="p-2">หลังจบการศึกษา</th></tr></thead>
+                <tbody class="divide-y divide-cream-100">${(appData.students || []).map(st => { const a = all[st.id] || {}; return `<tr class="align-top"><td class="p-2 font-semibold">${escapeHTML(st.code || '')} • ${escapeHTML(st.name || '')}</td><td class="p-2">${cell(a.pre)}</td><td class="p-2">${cell(a.post)}</td></tr>`; }).join('')}</tbody></table></div>
+            </div>`;
+        }
+        function reflectionCommented(rec) { return Boolean(rec && (rec.reflectionComment || rec.reflectionCommented)); }
 
         function renderTeachAttendance() {
             const sessions = visibleTeachSessions();
@@ -3649,7 +3561,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             <div class="space-y-4">
                 <div class="flex flex-col lg:flex-row lg:items-center gap-3">
                     <label class="font-bold text-earth-800 shrink-0">เลือกครั้งที่เรียน:</label>
-                    <select onchange="teachSessionId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
+                    <select onchange="teachSessionId = this.value; renderApp();" class="flex-1 min-w-0 max-w-full px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
                         ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === teachSessionId ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(sessionDisplayTitle(s))}</option>`).join('')}
                     </select>
                     ${editable ? `<button type="button" onclick="teacherMarkAllPresent('${sid}')" class="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0">✓ "มา" ทุกคนที่ยังไม่บันทึก</button>` : ''}
@@ -3685,14 +3597,14 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                 <tr class="hover:bg-cream-50/70 align-top">
                                     <td class="p-3 text-gray-500">${canTime ? checkinPickBox(st) : i + 1}</td>
                                     <td class="p-3 font-semibold text-earth-800">${escapeHTML(st.code)} • ${escapeHTML(st.name)}</td>
-                                    <td class="p-3 space-y-1">${timeCell('in', 'เข้า')}${timeCell('out', 'ออก')}${canTime ? checkinSaveButton(st.id, ses.id) : ''}</td>
+                                    <td class="p-3 space-y-1">${timeCell('in', 'เข้า')}${timeCell('out', 'ออก')}${canTime ? checkinSaveButton(st.id, ses.id) : ''}${timeHistoryButton(st.id, ses.id)}</td>
                                     <td class="p-3">${editable ? `<div class="flex flex-wrap gap-1.5">
                                         ${ATT_STATUSES.map(a => `<button type="button" onclick="teacherMarkAttendance('${stid}', '${sid}', '${a.v}')" class="px-3 py-1.5 rounded-lg border font-bold transition ${rec.teacherStatus === a.v ? a.on : a.off}">${a.v}</button>`).join('')}
                                     </div>` : (rec.teacherStatus ? `<span class="px-3 py-1 rounded-lg border font-bold ${(ATT_STATUSES.find(a => a.v === rec.teacherStatus) || ATT_STATUSES[0]).on}">${escapeHTML(rec.teacherStatus)}</span>` : '<span class="text-gray-400">ยังไม่บันทึก</span>')}
                                     ${rec.markedBy && rec.teacherStatus ? `<div class="text-[11px] text-gray-500 mt-1">โดย ${escapeHTML(rec.markedBy)}</div>` : ''}</td>
                                     <td class="p-3">${editable ? `<input type="text" value="${escapeHTML(rec.teacherNote || '')}" onchange="teacherSaveAttendanceNote('${stid}', '${sid}', this.value)" placeholder="เช่น ลาป่วย" class="w-36 px-2.5 py-1.5 rounded-lg border border-cream-200 bg-white">` : escapeHTML(rec.teacherNote || '-')}</td>
                                     <td class="p-3">${hasRefl
-                                        ? `<button type="button" onclick="teachSubTab = 'reflections'; teachReflSessionId = '${sid}'; currentTab = 'teaching'; renderApp();" class="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 font-semibold hover:bg-teal-100">อ่าน${rec.reflectionComment ? ' • มี comment แล้ว' : ''}</button>`
+                                        ? (rec.reflection && rec.reflection.hidden ? `<span class="px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 text-gray-700 font-semibold">🔒 ส่งแล้ว${reflectionCommented(rec) ? ' • มี comment แล้ว' : ''}</span>` : `<button type="button" onclick="teachSubTab = 'reflections'; teachReflSessionId = '${sid}'; currentTab = 'teaching'; renderApp();" class="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 font-semibold hover:bg-teal-100">อ่าน${rec.reflectionComment ? ' • มี comment แล้ว' : ''}</button>`)
                                         : '<span class="text-gray-400">ยังไม่ส่ง</span>'}</td>
                                 </tr>`;
                             }).join('')}
@@ -3714,7 +3626,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const sid = escapeHTML(ses.id);
             const rows = (appData.students || []).map(st => ({ st, rec: attRecord(st.id, ses.id) }));
             const withRefl = rows.filter(x => reflectionHasContent(x.rec.reflection));
-            const noComment = withRefl.filter(x => !x.rec.reflectionComment);
+            const noComment = withRefl.filter(x => !reflectionCommented(x.rec));
             const shown = teachReflFilter === 'pending' ? noComment : withRefl;
             const missing = rows.filter(x => !reflectionHasContent(x.rec.reflection));
             const item = (label, v) => v ? `<div><b class="text-earth-800">${label}</b> <span class="whitespace-pre-wrap break-words">${escapeHTML(v)}</span></div>` : '';
@@ -3722,7 +3634,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             <div class="space-y-4">
                 <div class="flex flex-col lg:flex-row lg:items-center gap-3">
                     <label class="font-bold text-earth-800 shrink-0">เลือกคาบเรียน:</label>
-                    <select onchange="teachReflSessionId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
+                    <select onchange="teachReflSessionId = this.value; renderApp();" class="flex-1 min-w-0 max-w-full px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
                         ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === ses.id ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(sessionDisplayTitle(s))}</option>`).join('')}
                     </select>
                     <button type="button" onclick="teachRefresh()" class="px-3 py-2.5 rounded-xl bg-white border border-cream-200 hover:bg-cream-100 font-semibold text-earth-800 shrink-0">🔄 โหลดข้อมูลล่าสุด</button>
@@ -3732,10 +3644,11 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <button type="button" onclick="teachReflFilter = 'pending'; renderApp();" class="px-3.5 py-2 rounded-xl font-bold border ${teachReflFilter === 'pending' ? 'bg-sage-700 text-white border-sage-800' : 'bg-white border-cream-200'}">ยังไม่ได้ comment (${noComment.length})</button>
                     <span class="text-gray-600">ยังไม่ส่ง ${missing.length} คน</span>
                 </div>
-                ${editable ? '' : '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">ดูอย่างเดียว — comment ได้เฉพาะอาจารย์ผู้สอนรายวิชานี้</div>'}
+                ${editable && currentSession.role !== 'admin' ? '' : '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">🔒 เนื้อหา Reflection อ่านและ comment ได้เฉพาะอาจารย์ผู้สอนรายวิชานี้ — บทบาทอื่นเห็นเฉพาะสถานะการส่งและการ comment</div>'}
                 ${shown.length === 0 ? '<div class="p-8 text-center text-gray-500 rounded-xl border border-dashed border-cream-200">ยังไม่มีการสะท้อนการเรียนรู้ในรายการนี้</div>' : shown.map(({ st, rec }, i) => {
                     const r = rec.reflection || {};
                     const inputId = `refl-cmt-${i}`;
+                    if (r.hidden) return `<div class="p-3 rounded-2xl border border-cream-200 bg-white flex flex-wrap items-center justify-between gap-2"><span class="font-bold text-earth-800">${escapeHTML(st.code)} • ${escapeHTML(st.name)}</span><span class="text-gray-600">🔒 ส่งแล้ว${reflectionCommented(rec) ? ' • อาจารย์ comment แล้ว' : ' • ยังไม่มี comment'}</span></div>`;
                     return `
                     <div class="p-4 rounded-2xl border ${rec.reflectionComment ? 'border-emerald-200 bg-emerald-50/30' : 'border-cream-200 bg-white'} grid grid-cols-1 lg:grid-cols-12 gap-4">
                         <div class="lg:col-span-7 space-y-1.5">
@@ -3905,7 +3818,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 </div>
                 <div class="flex flex-col sm:flex-row sm:items-center gap-3">
                     <label class="font-bold text-earth-800 shrink-0">เลือกนักศึกษา:</label>
-                    <select onchange="teachStudentId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
+                    <select onchange="teachStudentId = this.value; renderApp();" class="flex-1 min-w-0 max-w-full px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
                         ${students.map(s => {
                             const st2 = (appData.practiceByUser || {})[s.id] || {};
                             const n = Array.isArray(st2.daily30) ? st2.daily30.length : 0;
@@ -3942,8 +3855,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                         <span class="px-2 py-0.5 rounded-full bg-sage-100 text-sage-900 font-bold">${fmtHM(retreatMinutes(r))} (≈ ${fmtDays(retreatMinutes(r))} วัน)</span>${chk ? '' : '<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white font-bold">รอตรวจ</span>'}</div>
                                     <div class="text-gray-600">${r.startDate ? formatThaiDate(r.startDate) : ''}${r.endDate && r.endDate !== r.startDate ? ` – ${formatThaiDate(r.endDate)}` : ''}${r.note ? ` • ${escapeHTML(r.note)}` : ''}</div>
                                     ${doc ? `<a href="${escapeHTML(doc)}" target="_blank" rel="noopener noreferrer" class="text-sage-700 underline break-all">📎 เปิดเอกสารปฏิบัติธรรม</a>` : '<div class="text-amber-800">ยังไม่ได้แนบเอกสาร</div>'}
-                                    ${chk ? practiceCheckBadge(chk, false) + `<button type="button" onclick="unmarkPracticeChecked('${sidJs}', 'r', '${rid}')" class="mt-1 text-[11px] text-gray-500 underline">ยกเลิกสถานะตรวจแล้ว</button>`
-                                        : `<div class="mt-2 flex flex-col sm:flex-row gap-2"><input id="${inId}" type="text" placeholder="Comment ถึงนักศึกษา (ไม่บังคับ)" class="flex-1 px-3 py-1.5 rounded-lg border border-cream-200 bg-white"><button type="button" onclick="markPracticeChecked('${sidJs}', 'r', '${rid}', '${inId}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold whitespace-nowrap">✓ ตรวจแล้ว</button></div>`}
+                                    ${pmConfirmBadgeHtml(teachStudentId, 'r', r)}
+                                    ${pmConfirmState(teachStudentId, 'r', r) === 'ok' ? practiceCheckBadge(chk, false) + `<button type="button" onclick="unmarkPracticeChecked('${sidJs}', 'r', '${rid}')" class="mt-1 text-[11px] text-gray-500 underline">ยกเลิกการอนุมัติ</button>` + pmConfirmHistoryHtml(teachStudentId, 'r', r)
+                                        : `<div class="mt-2 flex flex-col sm:flex-row gap-2"><input id="${inId}" type="text" placeholder="Comment ถึงนักศึกษา (ไม่บังคับ)" class="flex-1 px-3 py-1.5 rounded-lg border border-cream-200 bg-white"><button type="button" onclick="markPracticeChecked('${sidJs}', 'r', '${rid}', '${inId}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold whitespace-nowrap">✓ อนุมัติชั่วโมง</button></div>`}
                                     <div class="mt-2">${emojiBar(EMOJI_CHEER, chk && chk.emoji, `reactPractice('${sidJs}', 'r', '${rid}', '{E}')`, 'ให้กำลังใจ:')}</div>
                                 </div>`;
                             }).join('')}</div>`;
@@ -3958,7 +3872,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                 const inId = `pchk-j-${d}`;
                                 return `<div class="p-3 rounded-xl border ${need ? 'border-amber-300 bg-amber-50/40' : 'border-sage-200 bg-sage-50/50'}">
                                     <div class="flex flex-wrap items-center gap-2"><b>วันที่ ${escapeHTML(d)}</b>${x.updatedAt ? `<span class="text-gray-500">บันทึกเมื่อ ${formatThaiDate(String(x.updatedAt).slice(0, 10))}</span>` : ''}${need ? '<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white font-bold">รอตรวจ</span>' : ''}</div>
-                                    ${x.truth ? `<div><b>สิ่งที่รู้จริง:</b> ${escapeHTML(x.truth)}</div>` : ''}${x.action ? `<div><b>การกระทำ/คำถาม:</b> ${escapeHTML(x.action)}</div>` : ''}${x.discomfort ? `<div class="text-gray-600"><b>สิ่งไม่สบาย:</b> ${escapeHTML(x.discomfort)}</div>` : ''}
+                                    ${practiceLockHtml(x)}${x.truth ? `<div><b>สิ่งที่รู้จริง:</b> ${escapeHTML(x.truth)}</div>` : ''}${x.action ? `<div><b>การกระทำ/คำถาม:</b> ${escapeHTML(x.action)}</div>` : ''}${x.discomfort ? `<div class="text-gray-600"><b>สิ่งไม่สบาย:</b> ${escapeHTML(x.discomfort)}</div>` : ''}
                                     ${chk ? practiceCheckBadge(chk, need) : ''}
                                     ${need ? `<div class="mt-2 flex flex-col sm:flex-row gap-2"><input id="${inId}" type="text" placeholder="ข้อคิดเห็นถึงนักศึกษา (ไม่บังคับ)" class="flex-1 px-3 py-1.5 rounded-lg border border-cream-200 bg-white"><button type="button" onclick="markPracticeChecked('${sidJs}', 'j', '${escapeHTML(d)}', '${inId}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold whitespace-nowrap">✓ ตรวจแล้ว</button></div>`
                                         : chk ? `<button type="button" onclick="unmarkPracticeChecked('${sidJs}', 'j', '${escapeHTML(d)}')" class="mt-1 text-[11px] text-gray-500 underline">ยกเลิกสถานะตรวจแล้ว</button>` : ''}
@@ -3976,7 +3890,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                 <div class="p-3 rounded-xl border ${chk ? 'border-cream-200 bg-cream-50/50' : 'border-amber-300 bg-amber-50/40'}">
                                     <div class="flex flex-wrap gap-2 items-center"><b>${formatThaiDate(e.date)}</b><span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold">${escapeHTML(e.startTime || '')}–${escapeHTML(e.endTime || '')} (${formatMinutesToThaiDuration(e.durationMinutes)})</span>${e.programDay ? `<span class="text-sage-800">โปรแกรมวันที่ ${escapeHTML(e.programDay)}</span>` : ''}${chk ? '' : '<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white font-bold">รอตรวจ</span>'}</div>
                                     <div class="font-semibold text-sage-900">${escapeHTML(e.activity || '')} <span class="font-normal text-gray-600">• ${escapeHTML(e.place || '')}</span></div>
-                                    ${e.reflection ? `<div class="text-gray-700">สภาวธรรม: ${escapeHTML(e.reflection)}</div>` : ''}
+                                    ${e.reflection ? `<div class="text-gray-700">สภาวธรรม: ${escapeHTML(e.reflection)}</div>` : practiceLockHtml(e)}
                                     ${chk ? practiceCheckBadge(chk, false) + `<button type="button" onclick="unmarkPracticeChecked('${sidJs}', 'd', '${idJs}')" class="mt-1 text-[11px] text-gray-500 underline">ยกเลิกสถานะตรวจแล้ว</button>`
                                         : `<div class="mt-2 flex flex-col sm:flex-row gap-2"><input id="${inId}" type="text" placeholder="ข้อคิดเห็นถึงนักศึกษา (ไม่บังคับ)" class="flex-1 px-3 py-1.5 rounded-lg border border-cream-200 bg-white"><button type="button" onclick="markPracticeChecked('${sidJs}', 'd', '${idJs}', '${inId}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold whitespace-nowrap">✓ ตรวจแล้ว</button></div>`}
                                     <div class="mt-2">${emojiBar(EMOJI_CHEER, chk && chk.emoji, `reactPractice('${sidJs}', 'd', '${idJs}', '{E}')`, 'ให้กำลังใจ:')}</div>
@@ -4018,7 +3932,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         <button type="button" onclick="teachLogFilter = 'pending'; renderApp();" class="px-3.5 py-2 rounded-xl font-bold border ${teachLogFilter === 'pending' ? 'bg-sage-700 text-white border-sage-800' : 'bg-white border-cream-200'}">รอตรวจ (${pendingCount})</button>
                         <button type="button" onclick="teachLogFilter = 'all'; renderApp();" class="px-3.5 py-2 rounded-xl font-bold border ${teachLogFilter === 'all' ? 'bg-sage-700 text-white border-sage-800' : 'bg-white border-cream-200'}">ทั้งหมด (${(appData.logs || []).length})</button>
                     </div>
-                    <select onchange="teachLogStudent = this.value; renderApp();" class="flex-1 px-3.5 py-2 rounded-xl border border-cream-200 bg-cream-50">
+                    <select onchange="teachLogStudent = this.value; renderApp();" class="flex-1 min-w-0 max-w-full px-3.5 py-2 rounded-xl border border-cream-200 bg-cream-50">
                         <option value="">นักศึกษาทุกคน</option>
                         ${students.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === teachLogStudent ? 'selected' : ''}>${escapeHTML(s.code)} • ${escapeHTML(s.name)}</option>`).join('')}
                     </select>
@@ -4639,6 +4553,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                     <span class="text-gray-500">${sub.submittedAt ? `ส่งล่าสุด ${new Date(sub.submittedAt).toLocaleString('th-TH')}` : ''}</span>
                                     <button type="submit" class="px-5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">${sent ? 'ส่งงานฉบับแก้ไข' : 'ส่งการบ้าน'}</button>
                                 </div>
+                                ${(() => { const rv = (appData.reviews || {})[`${uid}_rv_hw_${a.id}`]; if (!rv || rv.status !== 'returned' || !sent || String(sub.gradedAt || '') > String(rv.at || '')) return '';
+                                    return String(sub.submittedAt || '') > String(rv.at || '') ? `<div class="p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-950 font-semibold">🔵 ส่งงานฉบับแก้ไขแล้ว — รอตรวจอีกครั้ง</div>`
+                                        : `<div class="p-3 rounded-lg bg-orange-50 border border-orange-300 text-orange-950"><b>🟠 ส่งกลับแก้ไข</b>${rv.reason ? ' · เหตุผล: ' + escapeHTML(rv.reason) : ''}${rv.feedback ? '<br>' + escapeHTML(rv.feedback) : ''}<br><span class="text-xs">แก้ไขแล้วกด "ส่งงานฉบับแก้ไข"</span></div>`; })()}
                                 ${sub.feedback ? `<div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-950"><b>ข้อคิดเห็นจากอาจารย์${sub.gradedBy ? ` (${escapeHTML(sub.gradedBy)})` : ''}:</b> ${escapeHTML(sub.feedback)}</div>` : ''}
                                 ${sent ? `<div class="p-3 rounded-lg bg-cream-50 border border-cream-200 space-y-2">
                                     ${sub.teacherEmoji ? `<div class="flex flex-wrap items-center gap-2"><b class="text-earth-800">กำลังใจจากอาจารย์:</b> ${emojiShow(sub.teacherEmoji, sub.teacherEmojiBy)}</div>` : ''}
@@ -5012,9 +4929,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     <div><label class="block font-semibold mb-1">ประเภท</label><select id="ns-type" class="${inp}"><option>ฆราวาส</option><option>พระภิกษุ</option></select></div>
                     <div class="sm:col-span-2"><label class="block font-semibold mb-1">ชื่อ ฉายา นามสกุล *</label><input id="ns-name" type="text" required class="${inp}"></div>
                     <div><label class="block font-semibold mb-1">ชื่อเล่น</label><input id="ns-nick" type="text" class="${inp}"></div>
-                    <div><label class="block font-semibold mb-1">รหัสผ่านเริ่มต้น</label><input id="ns-pin" type="text" value="1234" class="${inp}"></div>
                 </div>
                 <p class="text-gray-600">บันทึกแล้วกด "✏️ แก้ไขข้อมูลนักศึกษา" ในทะเบียนเพื่อเพิ่มข้อมูลใบสมัครและการลงทะเบียน</p>
+                <p class="text-gray-600">🔐 ไม่มีรหัสผ่านกลาง — หลังเพิ่มแล้ว ไปที่ จัดการระบบ → จัดการบัญชีผู้ใช้งาน เพื่อออกรหัสผ่านชั่วคราวหรือส่งลิงก์ตั้งรหัสผ่าน</p>
                 <button type="submit" class="w-full py-2.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold">+ เพิ่มนักศึกษา</button>
             </form>`);
         };
@@ -5027,7 +4944,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const list = appData.students || (appData.students = []);
             if (list.some(s => String(s.code) === code || s.id === `ST-${code}`)) { showToast('มีรหัสนักศึกษานี้แล้ว', 'error'); return; }
             const seq = (code.split('-').pop() || '').padStart(3, '0');
-            list.push({ id: `ST-${code}`, code, seq, name: v('ns-name'), nickname: v('ns-nick'), type: v('ns-type') || 'ฆราวาส', status: 'กำลังศึกษา', pin: v('ns-pin') || '1234', notes: '', application: {}, registration: {} });
+            list.push({ id: `ST-${code}`, code, seq, name: v('ns-name'), nickname: v('ns-nick'), type: v('ns-type') || 'ฆราวาส', status: 'กำลังศึกษา', notes: '', application: {}, registration: {} });
             saveAppData(appData);
             closeModal();
             showToast(`เพิ่มนักศึกษา ${code} แล้ว`);
@@ -5234,6 +5151,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 const ti = navItems.findIndex(x => x.id === 'teaching');
                 if (ti > 0) navItems.unshift(navItems.splice(ti, 1)[0]);
             }
+            if (typeof rcNavItems === 'function') rcNavItems(role, navItems); // 18a: ศูนย์ตรวจงาน (Super Admin)
             if (currentTab !== 'replays' && !navItems.some(item => item.id === currentTab)) {
                 currentTab = 'overview';
             }
@@ -5309,10 +5227,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 </div>`;
             } else if (currentTab === 'attendance') {
                 const sessions = appData.sessions || [];
-                if (!selectedAttendanceSessionId && sessions.length > 0) {
-                    selectedAttendanceSessionId = sessions[0].id;
-                }
-                const activeSes = sessions.find(s => s.id === selectedAttendanceSessionId) || sessions[0];
+                // 18b: ยังไม่ได้เลือกคาบ → คาบวันนี้ · ไม่มีคาบวันนี้ → คาบถัดไป · จบภาคแล้ว → คาบล่าสุด
+                const byDate = sessions.slice().sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')));
+                const activeSes = sessions.find(s => s.id === selectedAttendanceSessionId) || byDate.find(s => String(s.date || '') >= getTodayISO()) || byDate[byDate.length - 1];
                 const attKey = `${currentSession.userId}_${activeSes?.id || ''}`;
                 const myAtt = appData.attendance[attKey] || {};
                 const statusBadge = evaluateAttendanceStatus(myAtt.checkInTime, myAtt.checkOutTime);
@@ -5360,7 +5277,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
 
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                             <label class="font-bold text-earth-800 shrink-0">เลือกครั้งที่เรียน / รายวิชา:</label>
-                            <select onchange="selectedAttendanceSessionId = this.value; renderApp();" class="flex-1 px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
+                            <select onchange="selectedAttendanceSessionId = this.value; renderApp();" class="flex-1 min-w-0 w-full sm:w-auto max-w-full px-4 py-3 rounded-xl border border-cream-200 bg-cream-50 font-semibold">
                                 ${sessions.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === activeSes?.id ? 'selected' : ''}>${formatThaiDate(s.date)} — ${escapeHTML(sessionDisplayTitle(s))}</option>`).join('')}
                             </select>
                         </div>
@@ -5374,7 +5291,9 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                     <span class="px-3.5 py-1 rounded-full font-bold ${statusBadge.badgeClass}">${statusBadge.label}</span>
                                     ${myAtt.checkInTime ? `<span class="text-emerald-800 font-bold">เข้าเรียน: ${escapeHTML(myAtt.checkInTime)}${myAtt.proxyCheckInBy ? ` <span class="font-normal text-amber-800">(${escapeHTML(myAtt.proxyCheckInBy)} เช็กแทน)</span>` : ''}</span>` : ''}
                                     ${myAtt.checkOutTime ? `<span class="text-sage-800 font-bold">ออกเรียน: ${escapeHTML(myAtt.checkOutTime)}${myAtt.proxyCheckOutBy ? ` <span class="font-normal text-amber-800">(${escapeHTML(myAtt.proxyCheckOutBy)} เช็กแทน)</span>` : ''}</span>` : ''}
+                                    ${timeHistoryButton(currentSession.userId, activeSes.id, myAtt)}
                                 </div>
+                                ${typeof mfCardButtons === 'function' ? `<div>${mfCardButtons(activeSes.id)}</div>` : ''}
                             </div>
                             <div class="flex flex-wrap items-center gap-2.5 shrink-0">
                                 <button type="button" onclick="studentCheckIn('${escapeHTML(activeSes.id)}')" class="px-5 py-3 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold transition shadow-sm">
@@ -5409,6 +5328,11 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                             <button type="submit" class="px-6 py-3 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold transition">
                                 บันทึกการสะท้อนการเรียนรู้
                             </button>
+                            ${(() => { const rv = (appData.reviews || {})[`${currentSession.userId}_rv_rf_${activeSes?.id}`]; if (!rv || !reflectionHasContent(refl)) return '';
+                                const newer = String(refl.updatedAt || '') > String(rv.at || ''), fb = rv.feedback ? `<div class="whitespace-pre-wrap mt-1">${escapeHTML(rv.feedback)}</div>` : '';
+                                if (newer) return '<div class="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 font-semibold">🔵 ส่งแก้ไขแล้ว — รอตรวจอีกครั้ง</div>';
+                                return rv.status === 'returned' ? `<div class="p-3.5 rounded-xl bg-orange-50 border border-orange-300 text-orange-950"><b>🟠 ส่งกลับแก้ไข</b>${rv.reason ? ' · เหตุผล: ' + escapeHTML(rv.reason) : ''}${fb}</div>`
+                                    : `<div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-950"><b>🟢 ตรวจแล้ว</b> · ${escapeHTML(rv.by || '')}${fb}</div>`; })()}
                             ${myAtt.reflectionComment ? `<div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950"><b>Comment จากอาจารย์${myAtt.reflectionCommentBy ? ` (${escapeHTML(myAtt.reflectionCommentBy)})` : ''}:</b><div class="whitespace-pre-wrap mt-1">${escapeHTML(myAtt.reflectionComment)}</div></div>` : ''}
                         </form>
                         ` : ''}
@@ -5511,6 +5435,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         ` : ''}
                     </div>
 
+                    ${role !== 'student' ? renderAssessStaffTable() : `
                     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
                         <form onsubmit="saveSelfAssessmentEntry(event, 'pre')" class="bg-white p-6 rounded-2xl border border-cream-200 space-y-3">
                             <div class="font-bold text-sm text-sage-700">ชุดที่ 1: ประเมินตนเองก่อนเรียน</div>
@@ -5533,7 +5458,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                 ${canEditPost ? 'บันทึกประเมินหลังจบการศึกษา' : '🔒 รอผู้ดูแลระบบปลดล็อค'}
                             </button>
                         </form>
-                    </div>
+                    </div>`}
                 </div>
                 `;
             } else if (currentTab === 'replays') {
@@ -5612,7 +5537,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                                         ${studentGroupBadges(st)}
                                         <span class="px-2.5 py-0.5 rounded-full bg-sage-100 text-sage-900 font-bold">${escapeHTML(st.type || '')}</span>
                                         ${role === 'admin' ? `<button type="button" onclick="openStudentGroupEditor('${idq}')" class="px-2.5 py-0.5 rounded-full bg-white border border-earth-800 text-earth-800 font-bold hover:bg-cream-100">✏️ กลุ่ม / หน้าที่</button>
-                                        <button type="button" onclick="openStudentProfileEditor('${idq}')" class="px-2.5 py-0.5 rounded-full bg-earth-800 text-white font-bold hover:bg-earth-700">✏️ แก้ไขข้อมูล</button>` : ''}
+                                        <button type="button" onclick="openStudentProfileEditor('${idq}')" class="px-2.5 py-0.5 rounded-full bg-earth-800 text-white font-bold hover:bg-earth-700">✏️ แก้ไขข้อมูล</button>
+                                        <button type="button" onclick="vasStart('${idq}')" title="ดูหน้าจอแบบที่นักศึกษาคนนี้เห็น (ดูอย่างเดียว)" class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-700 text-amber-900 font-bold hover:bg-amber-100">👁 ดูในมุมมองนักศึกษา</button>` : ''}
                                     </div>
                                 </div>
                                 ${detail ? `<div class="pl-4">${(flags.personal && (st.province || st.education || st.profession)) ? `<div class="flex flex-wrap gap-1.5 pb-1">${st.province ? `<span class="px-2.5 py-0.5 rounded-full bg-white border border-cream-200 text-earth-800 font-semibold">${escapeHTML(st.province)}</span>` : ''}${(st.education || st.profession) ? `<span class="px-2.5 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-900 font-semibold">${escapeHTML(st.education || '-')} • ${escapeHTML(st.profession || '-')}</span>` : ''}</div>` : ''}${detail}</div>` : ''}
@@ -5620,7 +5546,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         })}
                     </div>
                 </div>
-                ${renderPasswordManagementSection(role)}
+                ${role === 'admin' ? `<div class="mt-4 p-4 rounded-2xl bg-white border-2 border-sage-200 flex flex-wrap items-center justify-between gap-2 text-xs"><div><b class="text-earth-800">🔐 บัญชีผู้ใช้งานและรหัสผ่าน</b><div class="text-gray-600">สถานะการเข้าสู่ระบบ ส่งลิงก์ตั้งรหัสผ่าน ออกรหัสชั่วคราว ระงับ/เปิดใช้งาน และ Audit Log</div></div><button type="button" onclick="goTab('admin_panel'); setTimeout(() => document.getElementById('vp-accounts')?.scrollIntoView({behavior:'smooth'}), 250)" class="px-4 py-2.5 rounded-xl bg-earth-800 hover:bg-earth-700 text-white font-bold">ไปที่จัดการบัญชีผู้ใช้ →</button></div>` : ''}
                 `;
             } else if (currentTab === 'teaching' && canViewTeaching()) {
                 tabContent = renderTeachingTab();
@@ -5630,9 +5556,12 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 tabContent = renderMaterialsTab();
             } else if (currentTab === 'sangha' && role === 'student' && currentSession.sangha) {
                 tabContent = renderSanghaTab();
+            } else if (currentTab === 'review_center' && typeof rcRender === 'function' && rcIsSuper()) {
+                tabContent = rcRender();
             } else if (currentTab === 'admin_panel' && role === 'admin') {
                 tabContent = `
                 <div class="space-y-5">
+                    ${typeof olCardHtml === 'function' ? olCardHtml() : ''}
                     <div class="bg-white p-6 rounded-2xl border-2 border-sage-200 space-y-4 text-xs">
                         <div class="border-b border-cream-200 pb-3">
                             <h2 class="text-lg font-bold text-earth-800">การจัดการระบบ (Admin เท่านั้น)</h2>
@@ -5703,7 +5632,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         </div>
                     </div>
                     <div class="bg-white p-6 rounded-2xl border-2 border-sage-200 space-y-3 text-xs">
-                        <div class="font-bold text-sm text-earth-800">3. แก้ไขรหัสผ่านและอีเมล</div>
+                        <div class="font-bold text-sm text-earth-800">3. รหัสผ่าน อีเมล และบัญชีผู้ใช้งาน</div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div class="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-2">
                                 <div class="font-bold text-earth-800">🔐 บัญชีผู้ดูแลระบบ (ของฉัน)</div>
@@ -5712,11 +5641,12 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                             </div>
                             <div class="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-2">
                                 <div class="font-bold text-earth-800">👥 อาจารย์ • TA • นักศึกษา</div>
-                                <div class="text-gray-700">แก้ไขรหัสผ่านและอีเมลกู้รหัสผ่านของผู้ใช้แต่ละคนได้ในส่วนด้านล่าง (อาจารย์ = ข้อ 1 • TA = ข้อ 2 • นักศึกษา = ข้อ 3 พิมพ์ค้นหารหัสหรือชื่อ)</div>
-                                <button type="button" onclick="document.getElementById('pw-lookup-search')?.scrollIntoView({behavior:'smooth', block:'center'})" class="px-4 py-2.5 rounded-xl bg-white border border-earth-800 text-earth-800 font-bold">ไปที่รายชื่อผู้ใช้ ↓</button>
+                                <div class="text-gray-700">ดูสถานะบัญชี ส่งลิงก์ตั้งรหัสผ่านใหม่ ออกรหัสผ่านชั่วคราว ระงับ/เปิดใช้งาน แก้ไขอีเมล และดู Audit Log ได้ในตาราง "จัดการบัญชีผู้ใช้งาน" ด้านล่าง (ผู้ดูแลระบบไม่เห็นรหัสผ่านของผู้ใช้)</div>
+                                <button type="button" onclick="document.getElementById('vp-accounts')?.scrollIntoView({behavior:'smooth', block:'start'})" class="px-4 py-2.5 rounded-xl bg-white border border-earth-800 text-earth-800 font-bold">ไปที่รายชื่อผู้ใช้ ↓</button>
                             </div>
                         </div>
                     </div>
+                    <div class="mb-3 flex flex-wrap gap-2"><button type="button" class="va-chip" onclick="zmOpen()">🎥 นำเข้าเวลาเรียนจาก Zoom (CSV)</button><button type="button" class="va-chip" onclick="vvOpenInfo()">ℹ️ ข้อมูลระบบ · Version History</button></div>
                     <div id="vp-accounts" style="scroll-margin-top:5rem">${renderPasswordManagementSection(role)}</div>
                 </div>
                 `;
@@ -5794,6 +5724,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 let selStart = null, selEnd = null;
                 try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (_) {}
                 root.innerHTML = currentSession ? renderWorkspace() : renderLoginScreen();
+                if (typeof vvRenderFooter === 'function') vvRenderFooter(); // 18b3: Footer เวอร์ชันทุกหน้า
                 if (focusId) {
                     const el = document.getElementById(focusId);
                     if (el) {
