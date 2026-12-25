@@ -115,9 +115,13 @@
     </style>
     <link rel="stylesheet" href="login.css?v=20261215a">
     <link rel="stylesheet" href="theme.css?v=20261214e">
-    <link rel="stylesheet" href="social.css?v=20261215d">
+    <link rel="stylesheet" href="social.css?v=20261220b8c">
     <link rel="stylesheet" href="auth.css?v=20261218b3">
     <link rel="stylesheet" href="mindful.css?v=20261218b3c">
+    <link rel="stylesheet" href="prayer.css?v=20261222b12l">
+    <link rel="stylesheet" href="v18b7.css?v=20261220b8b">
+    <link rel="stylesheet" href="v18b8.css?v=20261221b12c">
+    <link rel="stylesheet" href="v18b10.css?v=20261221b12">
 </head>
 <body class="min-h-screen bg-cream-50 text-earth-800 antialiased selection:bg-sage-100 selection:text-sage-800">
 
@@ -141,18 +145,23 @@
     </div>
 
     <!-- ต้นไม้แห่งการรับฟัง: ระบบฝึกให้การปรึกษา (เอกสาร 14/12/2569) -->
-    <script src="counsel.js?v=20261214e"></script>
-    <script src="dash.js?v=20261217d"></script>
-    <script src="social.js?v=20261215d"></script>
+    <script src="counsel.js?v=20261220b7"></script>
+    <script src="dash.js?v=20261220b10"></script>
+    <script src="social.js?v=20261220b8c"></script>
     <script src="teachlog.js?v=20261215b"></script>
     <script src="auth.js?v=20261218b3"></script>
-    <script src="mindful.js?v=20261218b3c"></script>
-    <script src="zoom.js?v=20261218b3c"></script>
-    <script src="version.js?v=20261218b4"></script>
-    <script src="viewas.js?v=20261218a"></script>
+    <script src="mindful.js?v=20261220b8b"></script>
+    <script src="zoom.js?v=20261220b11c"></script>
+    <script src="version.js?v=20261221b12"></script>
+    <script src="viewas.js?v=20261220b11"></script>
     <script src="admin18.js?v=20261218a"></script>
     <script src="online.js?v=20261217a"></script>
-    <script src="practice4.js?v=20261217e"></script>
+    <script src="practice4.js?v=20261220b9"></script>
+    <script src="presence.js?v=20261221b12"></script>
+    <script src="prayer.js?v=20261222b12j"></script>
+    <script src="v18b7.js?v=20261220b11d"></script>
+    <script src="v18b8.js?v=20261221b12c"></script>
+    <script src="v18b10.js?v=20261220b11"></script>
     <script>
         // =========================================================================
         // 1. ค่าคงที่และโครงสร้างข้อมูลตั้งต้น (ป.จว. รุ่นที่ 1 - ภาคเรียนที่ 1/2569)
@@ -280,7 +289,7 @@
             if (dirExpanded.has(sid)) dirExpanded.delete(sid); else dirExpanded.add(sid);
             renderApp();
         };
-        let calendarMonthIndex = 0; // 0 = พ.ย. 2569, 1 = ธ.ค. 2569, 2 = ม.ค. 2570, 3 = ก.พ. 2570
+        let calendarMonthIndex = null; // 0 = พ.ย. 2569, 1 = ธ.ค. 2569, 2 = ม.ค. 2570, 3 = ก.พ. 2570 · null = เปิดที่เดือนปัจจุบัน (18b8)
         let selectedCalendarDate = '';
         let attendanceSessionReflection = {};
         let calcMcuDaysInput = 0;
@@ -428,7 +437,7 @@
         let lastDataVer = ''; // 18a: เลขรุ่นข้อมูลจากเซิร์ฟเวอร์ — รีเฟรชอัตโนมัติไม่ต้องโหลดใหม่ถ้าไม่มีอะไรเปลี่ยน
 
         // เวอร์ชัน Lms.gs ขั้นต่ำที่หน้าเว็บนี้ต้องการ (ตรงกับ LMS_VERSION ใน Apps Script)
-        const REQUIRED_SERVER_VERSION = '2026-12-18b4';
+        const REQUIRED_SERVER_VERSION = '2026-12-21b12';
         let serverVersion = null; // null = ยังไม่รู้, '' = เวอร์ชันเก่าที่ไม่ส่งเลขเวอร์ชัน
         function serverOutdated() { return serverVersion !== null && serverVersion < REQUIRED_SERVER_VERSION; }
         const OUTDATED_MSG = 'Apps Script ยังเป็นเวอร์ชันเก่า — การบ้าน คะแนน และสถานะตรวจแล้วจะไม่ถูกบันทึกลง Google Sheet ผู้ดูแลระบบต้องวางไฟล์ Lms.gs ใหม่ แล้วกด จัดการการทำให้ใช้งานได้ → ✏️ → เวอร์ชันใหม่';
@@ -533,6 +542,9 @@
             el.textContent = text || label;
             el.className = 'fixed bottom-4 left-4 z-50 px-3 py-1.5 rounded-full text-xs font-bold shadow border transition ' + cls;
             el.style.display = currentSession ? '' : 'none';
+            // 18b8: "บันทึกแล้ว" แสดงสั้น ๆ แล้วจางหาย ไม่บังเนื้อหา · กำลังบันทึก/ผิดพลาดแสดงค้างไว้
+            clearTimeout(el._hide); el.classList.remove('is-gone');
+            if (state === 'saved' || !map[state]) el._hide = setTimeout(() => el.classList.add('is-gone'), 2200);
         }
 
         function loadAppData() {
@@ -642,6 +654,7 @@
             loadPublicInfo().then(renderApp);
         }
 
+        let bootTry = 0;
         async function bootApp() {
             appData = getDefaultAppData();
             renderApp();
@@ -656,8 +669,14 @@
                     renderApp();
                     return;
                 } catch (e) {
-                    currentSession = null;
-                    saveSession(null);
+                    // 18b12 แก้: รีเฟรชแล้วหลุดจากระบบ — เดิมออกจากระบบทุกครั้งที่โหลดไม่สำเร็จ (เน็ตสะดุด/เซิร์ฟเวอร์ช้า)
+                    // ตอนนี้ออกเฉพาะเมื่อเซิร์ฟเวอร์แจ้งว่าสิทธิ์หมดอายุจริง (e.auth) · อย่างอื่นลองใหม่เอง 3 ครั้ง และเก็บการเข้าสู่ระบบไว้
+                    if (e && e.auth) { currentSession = null; saveSession(null); }
+                    else {
+                        bootTry++;
+                        if (bootTry <= 3) { showToast('เชื่อมต่อเซิร์ฟเวอร์ช้า กำลังลองใหม่… (ยังไม่ออกจากระบบ)', 'info'); setTimeout(bootApp, 1500 * bootTry); return; }
+                        showToast('โหลดข้อมูลไม่สำเร็จ — กดรีเฟรชอีกครั้ง (ยังไม่ออกจากระบบ)', 'error');
+                    }
                 }
             }
             await loadPublicInfo();
@@ -1259,6 +1278,12 @@
         // 4. ส่วนประกอบการแสดงผลเสริม (ปฏิทินเรียน, ดูย้อนหลัง, จัดการรหัสผ่าน, คู่มือ)
         // =========================================================================
         function renderTermCalendarWidget() {
+            if (calendarMonthIndex === null) { // 18b8: เริ่มที่เดือนปัจจุบัน (ก่อนภาคเรียน = เดือนแรก · หลังภาคเรียน = เดือนสุดท้าย)
+                const t = getTodayISO(), y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7));
+                const i = TERM_CALENDAR_MONTHS.findIndex(x => x.yearCE === y && x.month === m);
+                const f = TERM_CALENDAR_MONTHS[0], cur = y * 12 + m;
+                calendarMonthIndex = i >= 0 ? i : (cur < f.yearCE * 12 + f.month ? 0 : TERM_CALENDAR_MONTHS.length - 1);
+            }
             const mObj = TERM_CALENDAR_MONTHS[calendarMonthIndex] || TERM_CALENDAR_MONTHS[0];
             const firstDay = new Date(mObj.yearCE, mObj.month - 1, 1).getDay();
             const daysInMonth = new Date(mObj.yearCE, mObj.month, 0).getDate();
@@ -2133,8 +2158,12 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const z = rec.__zoom;
             if (z) {
                 const attended = Math.max(0, Number(z.minutes) || 0);
-                const mins = Math.min(CLASS_PRACTICE_MAX_MIN, Math.floor(attended * CLASS_PRACTICE_RATE));
-                return Object.assign(out(!mins ? 'zero' : mins >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial', attended, mins), { source: 'zoom', ivs: (z.intervals || []).map(x => [Number(x[0]), Number(x[1])]) });
+                const normal = Math.min(CLASS_PRACTICE_MAX_MIN, Math.floor(attended * CLASS_PRACTICE_RATE));
+                // 18b5: ชั่วโมงกรณีพิเศษรายคาบ (Admin ตั้ง) แทนสูตรปกติ เฉพาะผู้มีเวลา Zoom และไม่อยู่ในรายชื่อยกเว้น · ไม่บวกเพิ่ม
+                const sp = (((appData.zoom || {}).practiceSpecial) || {})[ses.id];
+                const special = sp && attended > 0 && (sp.exclude || []).indexOf(z.studentId) < 0 ? Math.min(CLASS_PRACTICE_MAX_MIN, Math.max(0, Math.floor(Number(sp.minutes) || 0))) : null;
+                const mins = special != null ? special : normal;
+                return Object.assign(out(!mins ? 'zero' : mins >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial', attended, mins), { source: 'zoom', special: special != null, normalMins: normal, specialReason: special != null ? String(sp.reason || '') : '', ivs: (z.intervals || []).map(x => [Number(x[0]), Number(x[1])]) });
             }
             if (a == null && b == null) return out('none');
             if (a == null || b == null) return out(classTimeOverdue(ses) ? 'pending' : 'open');
@@ -2156,7 +2185,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     const net = ivs.reduce((t, iv) => t + pmLen(pmMinus(iv, cov[d])), 0);
                     cov[d] = pmMerge((cov[d] || []).concat(ivs));
                     if (net < r.attended) {
-                        const mins = Math.min(CLASS_PRACTICE_MAX_MIN, Math.floor(net * CLASS_PRACTICE_RATE));
+                        const mins = r.special ? (net > 0 ? r.mins : 0) : Math.min(CLASS_PRACTICE_MAX_MIN, Math.floor(net * CLASS_PRACTICE_RATE));
                         Object.assign(r, { dupMinutes: r.attended - net, attended: net, mins, status: !mins ? 'dup' : mins >= CLASS_PRACTICE_MAX_MIN ? 'full' : 'partial' });
                     }
                 }
@@ -2750,7 +2779,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 open: pill('bg-gray-100 text-gray-700', 'ยังไม่ครบเข้า-ออก'),
                 pending: pill('bg-amber-100 text-amber-900', `⏳ รอยืนยันเวลา${x.rec.checkInTime ? 'ออก' : 'เข้า'}`),
                 dup: pill('bg-gray-100 text-gray-700', 'เวลาซ้ำกับคาบอื่นในวันเดียวกัน ไม่นับซ้ำ')
-            }[x.status] || '<span class="text-gray-400">-</span>') + (x.dupMinutes && x.status !== 'dup' ? `<div class="text-[11px] text-gray-600">ไม่นับ ${fmtHM(x.dupMinutes)} ที่ซ้ำกับคาบอื่น</div>` : '') + (x.source === 'zoom' ? `<div class="text-[11px] text-sky-800">🎥 จากเวลา Zoom ${fmtHM(x.attended)}</div>` : '');
+            }[x.status] || '<span class="text-gray-400">-</span>') + (x.dupMinutes && x.status !== 'dup' ? `<div class="text-[11px] text-gray-600">ไม่นับ ${fmtHM(x.dupMinutes)} ที่ซ้ำกับคาบอื่น</div>` : '') + (x.source === 'zoom' ? `<div class="text-[11px] text-sky-800">🎥 จากเวลา Zoom ${fmtHM(x.attended)}</div>` : '') + (x.special ? `<div class="text-[11px] text-amber-800">⭐ กรณีพิเศษ${x.specialReason ? ': ' + escapeHTML(x.specialReason) : ''} (เกณฑ์ปกติ ${fmtHM(x.normalMins)})</div>` : '');
             return `
             <div class="bg-white p-5 rounded-2xl border-2 border-teal-200 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-3">
@@ -3627,7 +3656,6 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
             const rows = (appData.students || []).map(st => ({ st, rec: attRecord(st.id, ses.id) }));
             const withRefl = rows.filter(x => reflectionHasContent(x.rec.reflection));
             const noComment = withRefl.filter(x => !reflectionCommented(x.rec));
-            const shown = teachReflFilter === 'pending' ? noComment : withRefl;
             const missing = rows.filter(x => !reflectionHasContent(x.rec.reflection));
             const item = (label, v) => v ? `<div><b class="text-earth-800">${label}</b> <span class="whitespace-pre-wrap break-words">${escapeHTML(v)}</span></div>` : '';
             return `
@@ -3639,17 +3667,13 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                     </select>
                     <button type="button" onclick="teachRefresh()" class="px-3 py-2.5 rounded-xl bg-white border border-cream-200 hover:bg-cream-100 font-semibold text-earth-800 shrink-0">🔄 โหลดข้อมูลล่าสุด</button>
                 </div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" onclick="teachReflFilter = 'all'; renderApp();" class="px-3.5 py-2 rounded-xl font-bold border ${teachReflFilter === 'all' ? 'bg-sage-700 text-white border-sage-800' : 'bg-white border-cream-200'}">ส่งแล้วทั้งหมด (${withRefl.length})</button>
-                    <button type="button" onclick="teachReflFilter = 'pending'; renderApp();" class="px-3.5 py-2 rounded-xl font-bold border ${teachReflFilter === 'pending' ? 'bg-sage-700 text-white border-sage-800' : 'bg-white border-cream-200'}">ยังไม่ได้ comment (${noComment.length})</button>
-                    <span class="text-gray-600">ยังไม่ส่ง ${missing.length} คน</span>
-                </div>
+                ${typeof v7ReflFilters === 'function' ? v7ReflFilters(ses.id, withRefl, missing.length) : ''}
                 ${editable && currentSession.role !== 'admin' ? '' : '<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold">🔒 เนื้อหา Reflection อ่านและ comment ได้เฉพาะอาจารย์ผู้สอนรายวิชานี้ — บทบาทอื่นเห็นเฉพาะสถานะการส่งและการ comment</div>'}
-                ${shown.length === 0 ? '<div class="p-8 text-center text-gray-500 rounded-xl border border-dashed border-cream-200">ยังไม่มีการสะท้อนการเรียนรู้ในรายการนี้</div>' : shown.map(({ st, rec }, i) => {
+                ${v7ReflShown(ses.id, withRefl).length === 0 ? '<div class="p-8 text-center text-gray-500 rounded-xl border border-dashed border-cream-200">ยังไม่มีการสะท้อนการเรียนรู้ในรายการนี้</div>' : v7ReflShown(ses.id, withRefl).map(({ st, rec }, i) => {
                     const r = rec.reflection || {};
                     const inputId = `refl-cmt-${i}`;
                     if (r.hidden) return `<div class="p-3 rounded-2xl border border-cream-200 bg-white flex flex-wrap items-center justify-between gap-2"><span class="font-bold text-earth-800">${escapeHTML(st.code)} • ${escapeHTML(st.name)}</span><span class="text-gray-600">🔒 ส่งแล้ว${reflectionCommented(rec) ? ' • อาจารย์ comment แล้ว' : ' • ยังไม่มี comment'}</span></div>`;
-                    return `
+                    return v7ReflWrap(ses.id, st, rec, `
                     <div class="p-4 rounded-2xl border ${rec.reflectionComment ? 'border-emerald-200 bg-emerald-50/30' : 'border-cream-200 bg-white'} grid grid-cols-1 lg:grid-cols-12 gap-4">
                         <div class="lg:col-span-7 space-y-1.5">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cream-200 pb-2">
@@ -3669,7 +3693,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                             ` : (rec.reflectionComment ? `<div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 whitespace-pre-wrap">${escapeHTML(rec.reflectionComment)}</div>` : '<div class="text-gray-400">ยังไม่มี comment</div>')}
                             ${rec.reflectionCommentBy ? `<div class="text-[11px] text-gray-500">comment โดย ${escapeHTML(rec.reflectionCommentBy)}${rec.reflectionCommentAt ? ` • ${new Date(rec.reflectionCommentAt).toLocaleString('th-TH')}` : ''}</div>` : ''}
                         </div>
-                    </div>`;
+                    </div>`);
                 }).join('')}
             </div>`;
         }
@@ -5052,6 +5076,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         <h1 class="vl-name">${VOCP_BRAND.name}</h1>
                         <p class="vl-tag">${VOCP_BRAND.tagline}</p>
                         <div class="vl-batch">${escapeHTML(vocpBatch())}</div>
+                        ${typeof v10LoginMeta === 'function' ? v10LoginMeta() : ''}
                     </div>
                     <div class="vl-card">
                     <div class="vl-roles" role="group" aria-label="เลือกบทบาท">
@@ -5152,7 +5177,19 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 if (ti > 0) navItems.unshift(navItems.splice(ti, 1)[0]);
             }
             if (typeof rcNavItems === 'function') rcNavItems(role, navItems); // 18a: ศูนย์ตรวจงาน (Super Admin)
-            if (currentTab !== 'replays' && !navItems.some(item => item.id === currentTab)) {
+            if (typeof prNavItems === 'function') prNavItems(role, navItems); // 18b6: ห้องสวดมนต์และภาวนา (ทุกบทบาท)
+            if (typeof v7NavItems === 'function') v7NavItems(role, navItems); // 18b7: ห้องเรียนสด · ฝากใจ · สลับมุมมอง
+            if (typeof v10NavItems === 'function') v10NavItems(role, navItems); // 18b10: จัดการเวอร์ชันและประกาศ · รับเรื่องเสนอแนะ (Admin)
+            // 18b7: เมนูนักศึกษาเรียงตายตัว 1–8 (ตรงกันทุกอุปกรณ์ · ไม่เปลี่ยนตามสิทธิ์พิเศษ) · สังฆมิตตาเป็นเมนูพิเศษไม่มีหมายเลข
+            if (role === 'student') {
+                const ORDER = ['attendance', 'overview', 'materials', 'homework', 'prayer', 'practice_retreat', 'counseling_log', 'students'];
+                const LABEL = { attendance: 'เช็กอิน • เช็กใจ<small>สะท้อนการเรียนรู้</small>' };
+                const byId = Object.fromEntries(navItems.map(x => [x.id, x]));
+                const fixed = ORDER.filter(id => byId[id]).map(id => Object.assign({}, byId[id], { num: ORDER.indexOf(id) + 1, html: LABEL[id] || '' }));
+                const extra = navItems.filter(x => !ORDER.includes(x.id)).map(x => Object.assign({}, x, { special: true }));
+                navItems.splice(0, navItems.length, ...fixed, ...extra);
+            }
+            if (currentTab !== 'replays' && !navItems.some(item => item.id === currentTab) && !(typeof v10TabRender === 'function' && v10TabRender(currentTab))) {
                 currentTab = 'overview';
             }
 
@@ -5164,6 +5201,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 tabContent = `
                 <div class="space-y-6">
                     <div>${role === 'student' ? vpStudentDash() : vpStaffDash()}</div>
+                    ${typeof prDashCard === 'function' ? prDashCard() : ''}
                     <h2 class="vp-h" id="vp-schedule" style="scroll-margin-top:5rem">ตารางเรียนตลอดภาคเรียน</h2>
                     ${renderTermCalendarWidget()}
 
@@ -5223,6 +5261,7 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                         <h2 class="text-lg font-bold">การเช็กชื่อนักศึกษา${mineTxt ? ` • ${escapeHTML(mineTxt)}` : ''}</h2>
                         <p class="text-emerald-100">ดูสถานะการเช็กชื่อเข้า-ออกของนักศึกษาแต่ละคาบ${role === 'ta' ? '' : ' • กด "เช็กเข้าแทน / เช็กออกแทน" เพื่อช่วยเช็กชื่อให้นักศึกษา (ระบบบันทึกชื่ออาจารย์ผู้เช็กแทนไว้) • ตั้งสถานะ มา/สาย/ลา/ขาด ได้'}</p>
                     </div>
+                    ${role === 'admin' && !currentSession.viewAs && typeof zmOpen === 'function' ? `<div class="zm-entry"><div><b>🎥 เวลาเข้า–ออก Zoom</b><span>นำเข้า Participants Report (CSV) ของแต่ละคาบ · ระบบคำนวณชั่วโมงปฏิบัติธรรมในห้องเรียน (ส่วนที่ 2) ให้อัตโนมัติ</span></div><button type="button" class="zm-entry-btn" onclick="zmOpen()">นำเข้าเวลาเรียนจาก Zoom (CSV)</button></div>` : ''}
                     <div class="bg-white p-5 sm:p-6 rounded-2xl border border-cream-200">${renderTeachAttendance()}</div>
                 </div>`;
             } else if (currentTab === 'attendance') {
@@ -5556,6 +5595,14 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 tabContent = renderMaterialsTab();
             } else if (currentTab === 'sangha' && role === 'student' && currentSession.sangha) {
                 tabContent = renderSanghaTab();
+            } else if (typeof v10TabRender === 'function' && v10TabRender(currentTab)) {
+                tabContent = v10TabRender(currentTab)();
+            } else if (typeof v7TabRender === 'function' && v7TabRender(currentTab)) {
+                tabContent = v7TabRender(currentTab)();
+            } else if (currentTab === 'prayer' && typeof prRender === 'function') {
+                tabContent = prRender();
+            } else if (currentTab === 'prayer_admin' && role === 'admin' && typeof prAdminRender === 'function') {
+                tabContent = prAdminRender();
             } else if (currentTab === 'review_center' && typeof rcRender === 'function' && rcIsSuper()) {
                 tabContent = rcRender();
             } else if (currentTab === 'admin_panel' && role === 'admin') {
@@ -5652,6 +5699,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 `;
             }
 
+            // 18b7: ฝากเรื่อง...ฝากใจ ในเมนู 8 ข้อมูลทะเบียนของฉัน (ไม่แสดงในโหมดดูแทน)
+            if (role === 'student' && currentTab === 'students' && typeof v7FjCard === 'function') tabContent = tabContent + v7FjCard();
             return vpShell(navItems, tabContent);
         }
 
@@ -5725,6 +5774,8 @@ ${role === 'student' ? '<div class="lg:col-span-4 px-3 py-2 rounded-xl bg-cyan-5
                 try { selStart = active.selectionStart; selEnd = active.selectionEnd; } catch (_) {}
                 root.innerHTML = currentSession ? renderWorkspace() : renderLoginScreen();
                 if (typeof vvRenderFooter === 'function') vvRenderFooter(); // 18b3: Footer เวอร์ชันทุกหน้า
+                document.body.classList.toggle('vl-login', !currentSession); // 18b10: หน้า Login ไม่มี Footer และป้ายลอย
+                if (typeof v10AfterRender === 'function') v10AfterRender(); // 18b10: Popup มีอะไรใหม่
                 if (focusId) {
                     const el = document.getElementById(focusId);
                     if (el) {

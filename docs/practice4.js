@@ -24,7 +24,7 @@ const PM_SECTIONS = [
     { n: 3, th: 'การปฏิบัติธรรมประจำวัน', en: 'Daily Meditation Practice', icon: '🌱' },
     { n: 4, th: 'วิปัสสนาในชีวิตประจำวัน 30 วัน', en: '30-Day Vipassana Practice', icon: '🪷' }
 ];
-const PM_ACTS = [['chant', 'สวดมนต์'], ['walk', 'เดินจงกรม'], ['sit', 'นั่งสมาธิ'], ['other', 'อื่น ๆ']];
+const PM_ACTS = [['chant', 'สวดมนต์'], ['walk', 'เดินจงกรม'], ['sit', 'นั่งสมาธิ'], ['life', 'เจริญสติในชีวิตประจำวัน'], ['other', 'อื่น ๆ']]; // 18b9: เพิ่มเจริญสติในชีวิตประจำวัน
 const PM_STATES = [
     ['before', '① สภาวะก่อนการปฏิบัติ', 'ก่อนเริ่มปฏิบัติ ร่างกายและจิตใจเป็นอย่างไร มีความรู้สึก ความคิด หรืออารมณ์ใดปรากฏขึ้นบ้าง'],
     ['during', '② สภาวะขณะปฏิบัติ', 'ระหว่างการปฏิบัติ สังเกตเห็นสภาวะทางกายและใจอะไรบ้าง มีสิ่งใดเกิดขึ้น ตั้งอยู่ เปลี่ยนแปลง หรือดับไป'],
@@ -464,6 +464,7 @@ function pmDailyFormHtml(sid) {
         <div class="flex flex-wrap items-center justify-between gap-2"><div class="font-bold text-earth-800">${ed ? '✏️ แก้ไขรายการ' : '+ บันทึกการปฏิบัติ'}</div>
             ${ed ? `<button type="button" onclick="pmEditDailyId=''; renderApp();" class="text-gray-600 underline">ยกเลิกการแก้ไข</button>` : ''}</div>
         <div class="font-semibold text-sage-900">3.1 ข้อมูลการปฏิบัติ</div>
+        <input type="hidden" id="dy-medref" value="${v('medRef')}" data-draft="${form}" data-k="medRef">
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <label class="col-span-2 lg:col-span-1 font-semibold text-gray-700">วันที่ปฏิบัติ<input id="dy-date" type="date" max="${getTodayISO()}" value="${v('date') || getTodayISO()}" data-draft="${form}" data-k="date" class="mt-1 ${field}"><span id="dy-date-be" class="block text-[11px] font-normal text-sage-800 mt-0.5"></span></label>
             <label class="col-span-2 lg:col-span-1 font-semibold text-gray-700">สถานที่ปฏิบัติ<input id="dy-place" type="text" value="${v('place')}" data-draft="${form}" data-k="place" placeholder="เช่น ห้องพระที่บ้าน" class="mt-1 ${field}"></label>
@@ -500,10 +501,14 @@ window.pmSaveDaily = function (share) {
     if (acts.indexOf('other') >= 0 && !other) return showToast('กรุณาระบุรูปแบบการปฏิบัติ "อื่น ๆ"', 'error');
     const store = pmStore(uid), list = pmArr(store.daily);
     const now = new Date().toISOString(), old = pmEditDailyId ? list.find(x => x.id === pmEditDailyId) : null;
+    // 18b6: รายการจากห้องภาวนา (medRef) บันทึกได้ครั้งเดียว
+    const medRef = g('dy-medref').replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
+    if (medRef && list.some(x => x.medRef === medRef && (!old || x.id !== old.id))) return showToast('การภาวนาครั้งนี้บันทึกไว้แล้ว — ไม่บันทึกซ้ำ', 'error');
     const entry = Object.assign({}, old || {}, {
         id: old ? old.id : 'DY-' + Date.now(), date, place: g('dy-place'), start, end, minutes: iv[1] - iv[0],
         activities: acts, otherActivity: acts.indexOf('other') >= 0 ? other : '',
         before: g('dy-before'), during: g('dy-during'), after: g('dy-after'), share,
+        medRef: medRef || (old && old.medRef) || '',
         createdAt: old ? old.createdAt : now, updatedAt: now
     });
     // ตรวจเวลาทับซ้อนก่อนบันทึก (แจ้งเตือน · นับเวลาที่ซ้ำครั้งเดียว · ไม่ลบรายการใดเอง)
