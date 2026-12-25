@@ -127,7 +127,8 @@ function vpTasksStaff(cs) {
 function vpShell(navItems, content) {
     const role = currentSession.role, replays = ensureDefaultReplays(appData).length, onReplay = currentTab === 'replays';
     const tasks = vpTasks().filter(t => t.n > 0);
-    if (sfData && sfData.hasNew) tasks.unshift({ icon: 'bubble', label: 'มีคำอวยพรวันเกิดถึงท่าน', n: 'ใหม่', go: "vpSetOpen('bell', false); sfOpenInbox()" });
+    if (typeof v10BellItems === 'function') tasks.unshift(...v10BellItems()); // 18b10: ประกาศระดับ 2+ · คำตอบเสนอแนะ
+    if (sfData && (typeof sfHasNew === 'function' ? sfHasNew() : sfData.hasNew)) tasks.unshift({ icon: 'bubble', label: sfData.hasNew ? 'มีคำอวยพรวันเกิดถึงท่าน' : 'มีคำตอบกลับจากเจ้าของวันเกิด', n: 'ใหม่', go: "vpSetOpen('bell', false); sfOpenInbox()" });
     return `
     <div class="vp-app">
         <header class="vp-top">
@@ -149,6 +150,7 @@ function vpShell(navItems, content) {
                     ${sfMenu()}
                     <button type="button" class="vp-drop-row" onclick="vpNav('replays')">${vpIcon('play')}<span>คลิปย้อนหลัง</span><em>${replays}</em></button>
                     <button type="button" class="vp-drop-row" onclick="toggleProfileMenu(false); openChangePasswordModal()">${vpIcon('key')}<span>เปลี่ยนรหัสผ่าน</span></button>
+                    ${typeof v10Feedback === 'function' && !currentSession.viewAs ? `<button type="button" class="vp-drop-row" onclick="toggleProfileMenu(false); v10Feedback()">${vpIcon('chat')}<span>เสนอแนะการใช้งานระบบ</span></button>` : ''}
                     <button type="button" class="vp-drop-row" onclick="handleLogout()">${vpIcon('logout')}<span>ออกจากระบบ</span></button>
                 </div>
             </div>
@@ -156,8 +158,9 @@ function vpShell(navItems, content) {
         <div class="vp-body">
             <div id="vp-shade" class="${vpSideOpen ? 'is-open' : ''}" onclick="vpSetOpen('side', false)"></div>
             <nav id="vp-side" class="${vpSideOpen ? 'is-open' : ''}" aria-label="เมนูหลัก">
-                ${navItems.map(it => `<button type="button" onclick="vpNav('${it.id}')" ${currentTab === it.id ? 'aria-current="page"' : ''}>${vpIcon(it.id === 'students' && role === 'student' ? 'idcard' : it.id === 'teaching' && role === 'ta' ? 'clip' : VP_NAV_ICONS[it.id])}<span>${it.label}</span>${it.n ? `<em>${it.n}</em>` : ''}</button>`).join('')}
-                <hr><button type="button" onclick="handleLogout()">${vpIcon('logout')}<span>ออกจากระบบ</span></button>
+                ${navItems.map((it, i) => `${it.special && !(navItems[i - 1] || {}).special ? '<hr><b class="vp-side-h">เมนูพิเศษ</b>' : ''}<button type="button" onclick="vpNav('${it.id}')" class="${it.num ? 'vp-numbered' : ''}${it.num === 1 ? ' vp-first' : ''}" ${currentTab === it.id ? 'aria-current="page"' : ''}>${it.num ? `<i class="vp-num" aria-hidden="true">${it.num}</i>` : vpIcon(it.id === 'students' && role === 'student' ? 'idcard' : it.id === 'teaching' && role === 'ta' ? 'clip' : VP_NAV_ICONS[it.id])}<span>${it.html || it.label}</span>${it.n ? `<em>${it.n}</em>` : ''}</button>`).join('')}
+                <hr>${typeof v10SideBottom === 'function' ? v10SideBottom() : ''}<button type="button" onclick="handleLogout()">${vpIcon('logout')}<span>ออกจากระบบ</span></button>
+                ${typeof v10SideVersion === 'function' ? v10SideVersion() : ''}
             </nav>
             <main class="vp-main"><div class="vp-wrap">
                 ${role !== 'student' && serverOutdated() ? `<div class="mb-4 p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-900 text-xs font-semibold">⚠️ ${escapeHTML(OUTDATED_MSG)}<div class="font-normal mt-1">เวอร์ชันที่เซิร์ฟเวอร์ใช้อยู่: ${escapeHTML(serverVersion || 'เก่ากว่า 27 พ.ย. 2569')} • ต้องการ: ${REQUIRED_SERVER_VERSION}</div></div>` : ''}
@@ -217,7 +220,7 @@ function vpStudentDash() {
     const uid = currentSession.userId, t = practiceTotals(uid), pct = t.target ? Math.min(100, t.total / t.target * 100) : 0;
     const ready = csReady(), topics = ready ? csActiveTopics() : [], p = ready ? csProgress(uid) : { minutes: 0, completed: {} };
     const hwl = studentPendingHomework(uid), hw = hwl.length, due = hwl.map(a => a.dueDate).filter(d => d && d >= getTodayISO()).sort()[0], late = hwl.filter(a => a.dueDate && a.dueDate < getTodayISO()).length;
-    return `${vpBanner()}${sfBirthdayCards()}<h2 class="vp-h">การเรียนรู้ของฉัน</h2>
+    return `${vpBanner()}${sfBirthdayCards()}${typeof v7QuickAccess === 'function' ? v7QuickAccess() : ''}<h2 class="vp-h">การเรียนรู้ของฉัน</h2>
     <div class="vp-g2">
         <section class="vp-grow pink"><div class="vp-art a-lotus"></div><div class="vp-grow-b"><h3>ดอกบัวแห่งการภาวนา</h3>
             <div class="vp-line">${vpIcon('check')}${fmtDays(t.total)} / ${PRACTICE_TARGET_DAYS} วัน</div><div class="vp-line">${vpIcon('clock')}${Math.round(t.total / 6) / 10} / ${PRACTICE_TARGET_DAYS * 8} ชั่วโมง</div>
